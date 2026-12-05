@@ -35,8 +35,8 @@ public class MainActivity extends Activity {
   LinearLayout live=card("Live monitoring");
   monitor=text(live,14,DIM,false);monitor.setPadding(0,0,0,dp(8));
   LinearLayout acts=new LinearLayout(this);live.addView(acts);
-  button(acts,"Start",GREEN,new Runnable(){public void run(){if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);startForegroundService(new Intent(MainActivity.this,MonitorService.class));h.postDelayed(new Runnable(){public void run(){refresh();}},1500);}});
-  button(acts,"Stop",CARD,new Runnable(){public void run(){stopService(new Intent(MainActivity.this,MonitorService.class));monitor.setText("Monitoring stopped.");}});
+  button(acts,"Start",GREEN,new Runnable(){public void run(){if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);try{startForegroundService(new Intent(MainActivity.this,MonitorService.class));monitor.setText("Starting…");Toast.makeText(MainActivity.this,"Live monitoring started",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(MainActivity.this,"Could not start: "+e,Toast.LENGTH_LONG).show();}h.postDelayed(new Runnable(){public void run(){refresh();}},1500);}});
+  button(acts,"Stop",CARD,new Runnable(){public void run(){stopService(new Intent(MainActivity.this,MonitorService.class));getSharedPreferences("monitor",0).edit().putBoolean("running",false).apply();refresh();}});
 
   LinearLayout dc=card("Details");details=new LinearLayout(this);details.setOrientation(1);dc.addView(details);
 
@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
   eta.setText(plugged?(ct>0?hrs(ct/60000/60.0)+" until full":"Charging"):etaText);
   drain.setText(rate>0?String.format(Locale.US,"%.1f %% per hour",rate):"Collecting data…");
   String last=getSharedPreferences("monitor",0).getString("summary","");
-  monitor.setText(last.isEmpty()?"Off. Start monitoring to record history and get high-drain alerts.":"Last sample: "+last);
+  boolean on=getSharedPreferences("monitor",0).getBoolean("running",false);monitor.setTextColor(on?GREEN:DIM);monitor.setText(on?"● Running"+(last.isEmpty()?"":" · "+last):"○ Stopped. Start to record history and get high-drain alerts.");
 
   float temp=i.getIntExtra("temperature",0)/10f;int health=i.getIntExtra("health",0);
   String hs=health==2?"Good":health==3?"Overheating":health==4?"Dead":health==5?"Over voltage":health==7?"Cold":"Unknown";
