@@ -1,13 +1,119 @@
 package com.batter.inspector;
-import android.app.*; import android.app.usage.*; import android.os.*; import android.content.*; import android.provider.Settings; import android.widget.*; import android.graphics.Color; import java.util.*;
+import android.app.*; import android.app.usage.*; import android.os.*; import android.content.*; import android.content.res.ColorStateList; import android.provider.Settings; import android.widget.*; import android.view.*; import android.graphics.*; import android.graphics.drawable.GradientDrawable; import java.util.*;
+
 public class MainActivity extends Activity {
- LinearLayout root; TextView stats, apps, history; android.view.View graph; Handler h=new Handler(); BatteryManager bm; android.content.SharedPreferences p;
- void button(String s,Runnable r){Button b=new Button(this);b.setText(s);root.addView(b);b.setOnClickListener(v->r.run());}
- TextView label(int size){TextView t=new TextView(this);t.setTextSize(size);t.setTextColor(Color.WHITE);t.setPadding(12,18,12,18);root.addView(t);return t;}
- public void onCreate(Bundle b){super.onCreate(b);bm=getSystemService(BatteryManager.class);p=getSharedPreferences("battery",0);ScrollView sc=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,48,24,48);root.setBackgroundColor(0xff101820);sc.setFitsSystemWindows(true);sc.addView(root);setContentView(sc);label(28).setText("Battery Inspector");stats=label(20);button("Grant usage access",()->open(Settings.ACTION_USAGE_ACCESS_SETTINGS));button("Android battery usage",()->open(Intent.ACTION_POWER_USAGE_SUMMARY));button("Reset measurement",()->{p.edit().clear().apply();refresh();});label(22).setText("Most used apps · last 24 hours");apps=label(16);button("Start live monitoring",()->{if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);startForegroundService(new Intent(this,MonitorService.class));});button("Stop monitoring",()->stopService(new Intent(this,MonitorService.class)));label(22).setText("Battery history");history=label(16);graph=new android.view.View(this){protected void onDraw(android.graphics.Canvas c){super.onDraw(c);String[] rows=getSharedPreferences("monitor",0).getString("history","").split(";");android.graphics.Paint paint=new android.graphics.Paint(3);paint.setColor(0xff66ddaa);paint.setStrokeWidth(4);float px=0,py=0;boolean first=true;for(int j=0;j<rows.length;j++){try{String[] a=rows[j].split(",");float x=j*getWidth()/(float)Math.max(1,rows.length-1),y=(100-Integer.parseInt(a[1]))*getHeight()/100f;if(!first)c.drawLine(px,py,x,y,paint);first=false;px=x;py=y;}catch(Exception ignored){}}}};root.addView(graph,new LinearLayout.LayoutParams(-1,240));}
+ static final int BG=0xff0e1621, CARD=0xff182433, TXT=0xffffffff, DIM=0xff8fa3b8, GREEN=0xff3ddc97, AMBER=0xffffb74d, RED=0xffff6b6b, BLUE=0xff4aa3ff;
+ LinearLayout root, details, appList; TextView pct, state, eta, drain, monitor, graphNote, appNote; ProgressBar bar; View graph;
+ Handler h=new Handler(); BatteryManager bm; SharedPreferences p;
+
+ int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
+ GradientDrawable round(int color,int r){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(r));return g;}
+ TextView text(ViewGroup parent,int sp,int color,boolean bold){TextView t=new TextView(this);t.setTextSize(sp);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);parent.addView(t);return t;}
+ LinearLayout card(String title){LinearLayout c=new LinearLayout(this);c.setOrientation(1);c.setPadding(dp(18),dp(16),dp(18),dp(16));c.setBackground(round(CARD,20));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(14);root.addView(c,lp);if(title!=null){TextView t=text(c,13,DIM,true);t.setText(title.toUpperCase(Locale.US));t.setLetterSpacing(0.08f);t.setPadding(0,0,0,dp(8));}return c;}
+ void button(ViewGroup parent,String s,int color,final Runnable r){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(color==CARD?TXT:0xff0e1621);b.setTextSize(15);b.setBackground(round(color==CARD?0xff263548:color,14));b.setOnClickListener(new View.OnClickListener(){public void onClick(View v){r.run();}});boolean hor=((LinearLayout)parent).getOrientation()==0;LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(hor?0:-1,dp(48),hor?1:0);lp.setMargins(dp(4),dp(4),dp(4),dp(4));parent.addView(b,lp);}
+ void addRow(LinearLayout parent,String label,String value,int color){LinearLayout r=new LinearLayout(this);r.setPadding(0,dp(7),0,dp(7));TextView a=text(r,15,DIM,false);a.setText(label);TextView b=text(r,15,color,true);b.setText(value);b.setGravity(Gravity.END);b.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));a.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));parent.addView(r);}
+ void addApp(String name,long min,long max){LinearLayout r=new LinearLayout(this);r.setOrientation(1);r.setPadding(0,dp(6),0,dp(6));LinearLayout top=new LinearLayout(this);TextView a=text(top,15,TXT,false);a.setText(name);a.setSingleLine(true);a.setEllipsize(android.text.TextUtils.TruncateAt.END);a.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));TextView b=text(top,14,DIM,false);b.setText(dur(min));r.addView(top);ProgressBar pb=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);pb.setMax((int)max);pb.setProgress((int)min);pb.setProgressTintList(ColorStateList.valueOf(BLUE));pb.setProgressBackgroundTintList(ColorStateList.valueOf(0xff263548));r.addView(pb,new LinearLayout.LayoutParams(-1,dp(6)));appList.addView(r);}
+ String dur(long min){return min>=60?(min/60)+" h "+(min%60)+" min":min+" min";}
+ String hrs(double hrs){return hrs<1?(int)(hrs*60)+" min":String.format(Locale.US,"%.1f h",hrs);}
+ String[] rows(){return getSharedPreferences("monitor",0).getString("history","").split(";");}
+
+ public void onCreate(Bundle b){
+  super.onCreate(b);bm=getSystemService(BatteryManager.class);p=getSharedPreferences("battery",0);
+  ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setFitsSystemWindows(true);sc.setBackgroundColor(BG);
+  root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(16),dp(12),dp(16),dp(28));sc.addView(root);setContentView(sc);
+
+  TextView title=text(root,26,TXT,true);title.setText("Battery Inspector");title.setPadding(dp(4),dp(8),0,0);
+  TextView sub=text(root,14,DIM,false);sub.setText("Live battery health, drain and usage");sub.setPadding(dp(4),0,0,0);
+
+  LinearLayout hero=card(null);
+  pct=text(hero,56,GREEN,true);state=text(hero,16,DIM,false);
+  bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xff263548));
+  LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-1,dp(10));bl.topMargin=dp(10);bl.bottomMargin=dp(14);hero.addView(bar,bl);
+  TextView l1=text(hero,12,DIM,true);l1.setText("TIME LEFT");eta=text(hero,20,TXT,true);
+  TextView l2=text(hero,12,DIM,true);l2.setText("DRAIN RATE");l2.setPadding(0,dp(10),0,0);drain=text(hero,20,TXT,true);
+
+  LinearLayout live=card("Live monitoring");
+  monitor=text(live,14,DIM,false);monitor.setPadding(0,0,0,dp(8));
+  LinearLayout acts=new LinearLayout(this);live.addView(acts);
+  button(acts,"Start",GREEN,new Runnable(){public void run(){if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);startForegroundService(new Intent(MainActivity.this,MonitorService.class));h.postDelayed(new Runnable(){public void run(){refresh();}},1500);}});
+  button(acts,"Stop",CARD,new Runnable(){public void run(){stopService(new Intent(MainActivity.this,MonitorService.class));monitor.setText("Monitoring stopped.");}});
+
+  LinearLayout dc=card("Details");details=new LinearLayout(this);details.setOrientation(1);dc.addView(details);
+
+  LinearLayout gc=card("Battery history");
+  graph=new View(this){protected void onDraw(Canvas c){super.onDraw(c);drawGraph(c,getWidth(),getHeight());}};
+  gc.addView(graph,new LinearLayout.LayoutParams(-1,dp(180)));graphNote=text(gc,12,DIM,false);graphNote.setPadding(0,dp(8),0,0);
+
+  LinearLayout ac=card("Most used apps · last 24 hours");appList=new LinearLayout(this);appList.setOrientation(1);ac.addView(appList);appNote=text(ac,12,DIM,false);appNote.setPadding(0,dp(8),0,dp(4));
+  button(ac,"Grant usage access",CARD,new Runnable(){public void run(){open(Settings.ACTION_USAGE_ACCESS_SETTINGS);}});
+
+  LinearLayout tc=card("Tools");LinearLayout t2=new LinearLayout(this);tc.addView(t2);
+  button(t2,"Android battery usage",CARD,new Runnable(){public void run(){open(Intent.ACTION_POWER_USAGE_SUMMARY);}});
+  button(t2,"Reset measurement",CARD,new Runnable(){public void run(){p.edit().clear().apply();refresh();}});
+ }
+
+ void drawGraph(Canvas c,int w,int hgt){
+  Paint grid=new Paint(Paint.ANTI_ALIAS_FLAG);grid.setColor(0xff263548);grid.setStrokeWidth(dp(1));
+  Paint lab=new Paint(Paint.ANTI_ALIAS_FLAG);lab.setColor(DIM);lab.setTextSize(dp(11));
+  int left=dp(32),bottom=dp(4);float gh=hgt-bottom-dp(8);
+  for(int v=0;v<=100;v+=50){float y=dp(4)+gh*(100-v)/100f;c.drawLine(left,y,w,y,grid);c.drawText(v+"%",0,y+dp(4),lab);}
+  String[] rows=rows();long[] t=new long[rows.length];int[] l=new int[rows.length];int n=0;
+  for(String r:rows){try{String[] a=r.split(",");t[n]=Long.parseLong(a[0]);l[n]=Integer.parseInt(a[1]);n++;}catch(Exception ignored){}}
+  if(n<2){lab.setTextSize(dp(13));c.drawText("Start live monitoring to record history",left+dp(8),hgt/2f,lab);return;}
+  Paint line=new Paint(Paint.ANTI_ALIAS_FLAG);line.setColor(GREEN);line.setStrokeWidth(dp(2));line.setStyle(Paint.Style.STROKE);line.setStrokeJoin(Paint.Join.ROUND);
+  Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);fill.setColor(GREEN);fill.setAlpha(45);
+  Path path=new Path(),area=new Path();long span=Math.max(1,t[n-1]-t[0]);float x0=left,x1=w;
+  for(int j=0;j<n;j++){float x=left+(w-left)*(t[j]-t[0])/(float)span,y=dp(4)+gh*(100-l[j])/100f;if(j==0){path.moveTo(x,y);area.moveTo(x,dp(4)+gh);area.lineTo(x,y);}else{path.lineTo(x,y);area.lineTo(x,y);}x1=x;}
+  area.lineTo(x1,dp(4)+gh);area.close();c.drawPath(area,fill);c.drawPath(path,line);
+ }
+
  void open(String action){try{startActivity(new Intent(action));}catch(Exception e){startActivity(new Intent(Settings.ACTION_SETTINGS));}}
  Runnable tick=new Runnable(){public void run(){refresh();h.postDelayed(this,15000);}};
  protected void onResume(){super.onResume();h.removeCallbacks(tick);tick.run();}
  protected void onPause(){h.removeCallbacks(tick);super.onPause();}
- void refresh(){Intent i=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));if(i==null)return;int level=i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100));boolean plugged=i.getIntExtra("plugged",0)!=0;long now=System.currentTimeMillis();int start=p.getInt("level",level);long time=p.getLong("time",now);if(!p.contains("time")||plugged||level>start||now<time){start=level;time=now;p.edit().putInt("level",level).putLong("time",now).apply();}double hours=(now-time)/3600000.0;double rate=hours>0.25?(start-level)/hours:0;int current=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);int charge=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);String eta=rate>0?String.format(Locale.US,"%.1f hours (observed drain)",level/rate):(!plugged&&current<0&&current!=Integer.MIN_VALUE&&charge>0?String.format(Locale.US,"%.1f hours (instantaneous estimate)",charge/(double)-current):"Collecting data");long ct=Build.VERSION.SDK_INT>=28?bm.computeChargeTimeRemaining():-1;stats.setText(level+"%  "+(plugged?"Plugged in":"On battery")+"\nRemaining: "+(plugged?"Charging":eta)+"\nDrain: "+(rate>0?String.format(Locale.US,"%.2f %%/hour",rate):"Collecting data")+"\nTemperature: "+i.getIntExtra("temperature",0)/10.0+" °C\nVoltage: "+i.getIntExtra("voltage",0)+" mV\nCurrent: "+(current==Integer.MIN_VALUE?"Unavailable":current/1000+" mA")+"\nHealth status: "+(i.getIntExtra("health",0)==2?"Good (Android status, not capacity)":"Code "+i.getIntExtra("health",0))+"\nCharge time: "+(ct>0?ct/60000+" min":"Unavailable"));UsageStatsManager u=getSystemService(UsageStatsManager.class);ArrayList<UsageStats> list=new ArrayList<>(u.queryAndAggregateUsageStats(now-86400000,now).values());list.sort((a,b)->Long.compare(b.getTotalTimeInForeground(),a.getTotalTimeInForeground()));StringBuilder s=new StringBuilder("Usage time is not measured battery consumption.\n");int n=0;for(UsageStats x:list){if(x.getTotalTimeInForeground()<60000||n++>=12)break;String name=x.getPackageName();try{name=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(name,0)).toString();}catch(Exception ignored){}s.append("\n").append(name).append(" — ").append(x.getTotalTimeInForeground()/60000).append(" min");}if(list.isEmpty())s.append("\nEnable usage access to see apps.");apps.setText(s.toString());String[] rows=getSharedPreferences("monitor",0).getString("history","").split(";");double[] duration=new double[2],loss=new double[2];for(int j=1;j<rows.length;j++){try{String[] a=rows[j-1].split(","),b=rows[j].split(",");double dt=(Long.parseLong(b[0])-Long.parseLong(a[0]))/3600000.0;int k=Integer.parseInt(a[2]);if(dt>0&&dt<0.30&&a[2].equals(b[2])&&a[3].equals("0")&&b[3].equals("0")){duration[k]+=dt;loss[k]+=Math.max(0,Integer.parseInt(a[1])-Integer.parseInt(b[1]));}}catch(Exception ignored){}}history.setText("Screen-off drain: "+(duration[0]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[0]/duration[0]):"Collecting data")+"\nScreen-on drain: "+(duration[1]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[1]/duration[1]):"Collecting data")+"\nHistory samples: "+(rows[0].isEmpty()?0:rows.length));graph.invalidate();}
+
+ void refresh(){
+  Intent i=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));if(i==null)return;
+  int level=i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100));boolean plugged=i.getIntExtra("plugged",0)!=0;
+  long now=System.currentTimeMillis();int start=p.getInt("level",level);long time=p.getLong("time",now);
+  if(!p.contains("time")||plugged||level>start||now<time){start=level;time=now;p.edit().putInt("level",level).putLong("time",now).apply();}
+  double hours=(now-time)/3600000.0;double rate=hours>0.25?(start-level)/hours:0;
+  int current=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);int charge=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+  String etaText=rate>0?hrs(level/rate)+" (from observed drain)":(!plugged&&current<0&&current!=Integer.MIN_VALUE&&charge>0?hrs(charge/(double)-current)+" (instant estimate)":"Collecting data…");
+  long ct=Build.VERSION.SDK_INT>=28?bm.computeChargeTimeRemaining():-1;
+
+  int color=level<=15?RED:level<=40?AMBER:GREEN;
+  pct.setText(level+"%");pct.setTextColor(color);bar.setProgress(level);bar.setProgressTintList(ColorStateList.valueOf(color));
+  state.setText(plugged?"⚡ Charging":"On battery");
+  eta.setText(plugged?(ct>0?hrs(ct/60000/60.0)+" until full":"Charging"):etaText);
+  drain.setText(rate>0?String.format(Locale.US,"%.1f %% per hour",rate):"Collecting data…");
+  String last=getSharedPreferences("monitor",0).getString("summary","");
+  monitor.setText(last.isEmpty()?"Off. Start monitoring to record history and get high-drain alerts.":"Last sample: "+last);
+
+  float temp=i.getIntExtra("temperature",0)/10f;int health=i.getIntExtra("health",0);
+  String hs=health==2?"Good":health==3?"Overheating":health==4?"Dead":health==5?"Over voltage":health==7?"Cold":"Unknown";
+  String tech=i.getStringExtra("technology");
+  String[] rows=rows();double[] duration=new double[2],loss=new double[2];
+  for(int j=1;j<rows.length;j++){try{String[] a=rows[j-1].split(","),b=rows[j].split(",");double dt=(Long.parseLong(b[0])-Long.parseLong(a[0]))/3600000.0;int k=Integer.parseInt(a[2]);if(dt>0&&dt<0.30&&a[2].equals(b[2])&&a[3].equals("0")&&b[3].equals("0")){duration[k]+=dt;loss[k]+=Math.max(0,Integer.parseInt(a[1])-Integer.parseInt(b[1]));}}catch(Exception ignored){}}
+  int samples=rows[0].isEmpty()?0:rows.length;
+  details.removeAllViews();
+  addRow(details,"Temperature",String.format(Locale.US,"%.1f °C",temp),temp>=42?RED:temp>=38?AMBER:TXT);
+  addRow(details,"Voltage",i.getIntExtra("voltage",0)+" mV",TXT);
+  addRow(details,"Current",current==Integer.MIN_VALUE?"Unavailable":current/1000+" mA",TXT);
+  addRow(details,"Health status",hs+" (Android status, not capacity)",health==2?GREEN:AMBER);
+  if(tech!=null)addRow(details,"Chemistry",tech,TXT);
+  addRow(details,"Charge time left",ct>0?dur(ct/60000):"Unavailable",TXT);
+  addRow(details,"Screen-off drain",duration[0]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[0]/duration[0]):"Collecting data",TXT);
+  addRow(details,"Screen-on drain",duration[1]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[1]/duration[1]):"Collecting data",TXT);
+  addRow(details,"History samples",String.valueOf(samples),TXT);
+  graphNote.setText(samples>1?samples+" samples · newest on the right":"No samples yet");
+
+  UsageStatsManager u=getSystemService(UsageStatsManager.class);
+  ArrayList<UsageStats> list=new ArrayList<>(u.queryAndAggregateUsageStats(now-86400000,now).values());
+  Collections.sort(list,new Comparator<UsageStats>(){public int compare(UsageStats a,UsageStats b){return Long.compare(b.getTotalTimeInForeground(),a.getTotalTimeInForeground());}});
+  appList.removeAllViews();int n=0;long max=list.isEmpty()?1:Math.max(1,list.get(0).getTotalTimeInForeground()/60000);
+  for(UsageStats x:list){if(x.getTotalTimeInForeground()<60000||n++>=8)break;String name=x.getPackageName();try{name=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(name,0)).toString();}catch(Exception ignored){}addApp(name,x.getTotalTimeInForeground()/60000,max);}
+  appNote.setText(n==0?"Grant usage access to see which apps you use most.":"Screen time, not measured battery consumption.");
+  graph.invalidate();
+ }
 }
