@@ -3,7 +3,7 @@ import android.app.*; import android.app.usage.*; import android.os.*; import an
 
 public class MainActivity extends Activity {
  static final int BG=0xff0e1621, CARD=0xff182433, TXT=0xffffffff, DIM=0xff8fa3b8, GREEN=0xff3ddc97, AMBER=0xffffb74d, RED=0xffff6b6b, BLUE=0xff4aa3ff;
- LinearLayout root, details, appList; TextView coolState, coolTips; String topPkg; TextView pct, state, eta, drain, monitor, graphNote, appNote; ProgressBar bar; View graph;
+ LinearLayout root, details, appList; TextView pct, state, eta, drain, monitor, graphNote, appNote; ProgressBar bar; View graph;
  Handler h=new Handler(); BatteryManager bm; SharedPreferences p;
 
  int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -32,15 +32,6 @@ public class MainActivity extends Activity {
   TextView l1=text(hero,12,DIM,true);l1.setText("TIME LEFT");eta=text(hero,20,TXT,true);
   TextView l2=text(hero,12,DIM,true);l2.setText("DRAIN RATE");l2.setPadding(0,dp(10),0,0);drain=text(hero,20,TXT,true);
 
-  LinearLayout cool=card("Cool down");
-  coolState=text(cool,20,TXT,true);coolTips=text(cool,14,DIM,false);coolTips.setPadding(0,dp(6),0,dp(8));
-  LinearLayout c1=new LinearLayout(this);cool.addView(c1);
-  button(c1,"Close top app",GREEN,new Runnable(){public void run(){if(topPkg==null){open(Settings.ACTION_APPLICATION_SETTINGS);return;}try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+topPkg)));}catch(Exception e){open(Settings.ACTION_APPLICATION_SETTINGS);}}});
-  button(c1,"Battery saver",CARD,new Runnable(){public void run(){open(Settings.ACTION_BATTERY_SAVER_SETTINGS);}});
-  LinearLayout c2=new LinearLayout(this);cool.addView(c2);
-  button(c2,"Lower brightness",CARD,new Runnable(){public void run(){open(Settings.ACTION_DISPLAY_SETTINGS);}});
-  button(c2,"Stop monitoring",CARD,new Runnable(){public void run(){stopService(new Intent(MainActivity.this,MonitorService.class));getSharedPreferences("monitor",0).edit().putBoolean("running",false).apply();refresh();}});
-
   LinearLayout live=card("Live monitoring");
   monitor=text(live,14,DIM,false);monitor.setPadding(0,0,0,dp(8));
   LinearLayout acts=new LinearLayout(this);live.addView(acts);
@@ -58,7 +49,7 @@ public class MainActivity extends Activity {
 
   LinearLayout tc=card("Tools");LinearLayout t2=new LinearLayout(this);tc.addView(t2);
   button(t2,"Android battery usage",CARD,new Runnable(){public void run(){open(Intent.ACTION_POWER_USAGE_SUMMARY);}});
-  button(t2,"Reset measurement",CARD,new Runnable(){public void run(){p.edit().clear().apply();refresh();}});
+  button(t2,"Reset drain & history",CARD,new Runnable(){public void run(){p.edit().clear().apply();getSharedPreferences("monitor",0).edit().remove("history").remove("start").remove("initial").apply();refresh();}});
  }
 
  void drawGraph(Canvas c,int w,int hgt){
@@ -87,8 +78,8 @@ public class MainActivity extends Activity {
   long now=System.currentTimeMillis();int start=p.getInt("level",level);long time=p.getLong("time",now);
   if(!p.contains("time")||plugged||level>start||now<time){start=level;time=now;p.edit().putInt("level",level).putLong("time",now).apply();}
   double hours=(now-time)/3600000.0;double rate=hours>0.25?(start-level)/hours:0;
-  int current=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);int charge=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
-  String etaText=rate>0?hrs(level/rate)+" (from observed drain)":(!plugged&&current<0&&current!=Integer.MIN_VALUE&&charge>0?hrs(charge/(double)-current)+" (instant estimate)":"Collecting data…");
+  int raw=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);boolean haveCur=raw!=Integer.MIN_VALUE&&raw!=0;int curMa=Math.abs(raw)>20000?raw/1000:raw;int charge=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+  String etaText=rate>0?hrs(level/rate)+" (from observed drain)":(!plugged&&haveCur&&charge>0&&charge!=Integer.MIN_VALUE?hrs((charge/1000.0)/Math.abs(curMa))+" (instant estimate)":"Collecting data…");
   long ct=Build.VERSION.SDK_INT>=28?bm.computeChargeTimeRemaining():-1;
 
   int color=level<=15?RED:level<=40?AMBER:GREEN;
@@ -97,21 +88,21 @@ public class MainActivity extends Activity {
   eta.setText(plugged?(ct>0?hrs(ct/60000/60.0)+" until full":"Charging"):etaText);
   drain.setText(rate>0?String.format(Locale.US,"%.1f %% per hour",rate):"Collecting data…");
   String last=getSharedPreferences("monitor",0).getString("summary","");
-  boolean on=getSharedPreferences("monitor",0).getBoolean("running",false);monitor.setTextColor(on?GREEN:DIM);monitor.setText(on?"● Running"+(last.isEmpty()?"":" · "+last):"○ Stopped. Start to record history and get high-drain alerts.");
+  boolean on=getSharedPreferences("monitor",0).getBoolean("running",false)&&now-getSharedPreferences("monitor",0).getLong("sampled",0)<6*3600000L;monitor.setTextColor(on?GREEN:DIM);monitor.setText(on?"● Running"+(last.isEmpty()?"":" · "+last):"○ Stopped. Start to record history and get high-drain alerts.");
 
   float temp=i.getIntExtra("temperature",0)/10f;int health=i.getIntExtra("health",0);
   String hs=health==2?"Good":health==3?"Overheating":health==4?"Dead":health==5?"Over voltage":health==7?"Cold":"Unknown";
   String tech=i.getStringExtra("technology");
   String[] rows=rows();double[] duration=new double[2],loss=new double[2];
-  for(int j=1;j<rows.length;j++){try{String[] a=rows[j-1].split(","),b=rows[j].split(",");double dt=(Long.parseLong(b[0])-Long.parseLong(a[0]))/3600000.0;int k=Integer.parseInt(a[2]);if(dt>0&&dt<0.30&&a[2].equals(b[2])&&a[3].equals("0")&&b[3].equals("0")){duration[k]+=dt;loss[k]+=Math.max(0,Integer.parseInt(a[1])-Integer.parseInt(b[1]));}}catch(Exception ignored){}}
+  for(int j=1;j<rows.length;j++){try{String[] a=rows[j-1].split(","),b=rows[j].split(",");double dt=(Long.parseLong(b[0])-Long.parseLong(a[0]))/3600000.0;int k=Integer.parseInt(a[2]);if(dt>0&&dt<6&&a[3].equals("0")&&b[3].equals("0")){duration[k]+=dt;loss[k]+=Math.max(0,Integer.parseInt(a[1])-Integer.parseInt(b[1]));}}catch(Exception ignored){}}
   int samples=rows[0].isEmpty()?0:rows.length;
   details.removeAllViews();
   addRow(details,"Temperature",String.format(Locale.US,"%.1f °C",temp),temp>=42?RED:temp>=38?AMBER:TXT);
   addRow(details,"Voltage",i.getIntExtra("voltage",0)+" mV",TXT);
-  addRow(details,"Current",current==Integer.MIN_VALUE?"Unavailable":current/1000+" mA",TXT);
+  addRow(details,"Current",haveCur?curMa+" mA":"Unavailable",TXT);
   addRow(details,"Health status",hs+" (Android status, not capacity)",health==2?GREEN:AMBER);
   if(tech!=null)addRow(details,"Chemistry",tech,TXT);
-  addRow(details,"Charge time left",ct>0?dur(ct/60000):"Unavailable",TXT);
+  if(plugged)addRow(details,"Time to full",ct>0?dur(ct/60000):"Unavailable",TXT);
   addRow(details,"Screen-off drain",duration[0]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[0]/duration[0]):"Collecting data",TXT);
   addRow(details,"Screen-on drain",duration[1]>=0.25?String.format(Locale.US,"%.1f %%/h",loss[1]/duration[1]):"Collecting data",TXT);
   addRow(details,"History samples",String.valueOf(samples),TXT);
@@ -123,11 +114,6 @@ public class MainActivity extends Activity {
   appList.removeAllViews();int n=0;long max=list.isEmpty()?1:Math.max(1,list.get(0).getTotalTimeInForeground()/60000);
   for(UsageStats x:list){if(x.getTotalTimeInForeground()<60000||n++>=8)break;String name=x.getPackageName();try{name=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(name,0)).toString();}catch(Exception ignored){}addApp(name,x.getTotalTimeInForeground()/60000,max);}
   appNote.setText(n==0?"Grant usage access to see which apps you use most.":"Screen time, not measured battery consumption.");
-  topPkg=null;for(UsageStats x:list){if(!x.getPackageName().equals(getPackageName())&&x.getTotalTimeInForeground()>=60000){topPkg=x.getPackageName();break;}}
-  int th=Build.VERSION.SDK_INT>=29?getSystemService(PowerManager.class).getCurrentThermalStatus():0;
-  boolean hot=temp>=42||th>=3,warm=temp>=38||th>=2;
-  coolState.setText(hot?"🔥 Hot — cool it down now":warm?"🌡 Warm":"❄ Temperature normal");coolState.setTextColor(hot?RED:warm?AMBER:GREEN);
-  coolTips.setText(hot||warm?"• Close or force-stop your heaviest app\n• Unplug the charger and remove the case\n• Lower brightness, turn on battery saver\n• Move out of sun; avoid gaming or video until it cools\nAn app can't actively cool hardware; these cut the heat sources.":"No action needed. Open this card again if the phone gets hot.");
   graph.invalidate();
  }
 }
