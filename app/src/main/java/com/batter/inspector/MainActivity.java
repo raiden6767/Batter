@@ -3,7 +3,7 @@ import android.app.*; import android.app.usage.*; import android.os.*; import an
 
 public class MainActivity extends Activity {
  static final int BG=0xff0e1621, CARD=0xff182433, TXT=0xffffffff, DIM=0xff8fa3b8, GREEN=0xff3ddc97, AMBER=0xffffb74d, RED=0xffff6b6b, BLUE=0xff4aa3ff;
- LinearLayout root, details, appList; TextView pct, state, eta, drain, monitor, graphNote, appNote; ProgressBar bar; View graph;
+ LinearLayout root, details, appList; TextView coolState, coolTips; String topPkg; TextView pct, state, eta, drain, monitor, graphNote, appNote; ProgressBar bar; View graph;
  Handler h=new Handler(); BatteryManager bm; SharedPreferences p;
 
  int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -31,6 +31,15 @@ public class MainActivity extends Activity {
   LinearLayout.LayoutParams bl=new LinearLayout.LayoutParams(-1,dp(10));bl.topMargin=dp(10);bl.bottomMargin=dp(14);hero.addView(bar,bl);
   TextView l1=text(hero,12,DIM,true);l1.setText("TIME LEFT");eta=text(hero,20,TXT,true);
   TextView l2=text(hero,12,DIM,true);l2.setText("DRAIN RATE");l2.setPadding(0,dp(10),0,0);drain=text(hero,20,TXT,true);
+
+  LinearLayout cool=card("Cool down");
+  coolState=text(cool,20,TXT,true);coolTips=text(cool,14,DIM,false);coolTips.setPadding(0,dp(6),0,dp(8));
+  LinearLayout c1=new LinearLayout(this);cool.addView(c1);
+  button(c1,"Close top app",GREEN,new Runnable(){public void run(){if(topPkg==null){open(Settings.ACTION_APPLICATION_SETTINGS);return;}try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+topPkg)));}catch(Exception e){open(Settings.ACTION_APPLICATION_SETTINGS);}}});
+  button(c1,"Battery saver",CARD,new Runnable(){public void run(){open(Settings.ACTION_BATTERY_SAVER_SETTINGS);}});
+  LinearLayout c2=new LinearLayout(this);cool.addView(c2);
+  button(c2,"Lower brightness",CARD,new Runnable(){public void run(){open(Settings.ACTION_DISPLAY_SETTINGS);}});
+  button(c2,"Stop monitoring",CARD,new Runnable(){public void run(){stopService(new Intent(MainActivity.this,MonitorService.class));getSharedPreferences("monitor",0).edit().putBoolean("running",false).apply();refresh();}});
 
   LinearLayout live=card("Live monitoring");
   monitor=text(live,14,DIM,false);monitor.setPadding(0,0,0,dp(8));
@@ -114,6 +123,11 @@ public class MainActivity extends Activity {
   appList.removeAllViews();int n=0;long max=list.isEmpty()?1:Math.max(1,list.get(0).getTotalTimeInForeground()/60000);
   for(UsageStats x:list){if(x.getTotalTimeInForeground()<60000||n++>=8)break;String name=x.getPackageName();try{name=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(name,0)).toString();}catch(Exception ignored){}addApp(name,x.getTotalTimeInForeground()/60000,max);}
   appNote.setText(n==0?"Grant usage access to see which apps you use most.":"Screen time, not measured battery consumption.");
+  topPkg=null;for(UsageStats x:list){if(!x.getPackageName().equals(getPackageName())&&x.getTotalTimeInForeground()>=60000){topPkg=x.getPackageName();break;}}
+  int th=Build.VERSION.SDK_INT>=29?getSystemService(PowerManager.class).getCurrentThermalStatus():0;
+  boolean hot=temp>=42||th>=3,warm=temp>=38||th>=2;
+  coolState.setText(hot?"🔥 Hot — cool it down now":warm?"🌡 Warm":"❄ Temperature normal");coolState.setTextColor(hot?RED:warm?AMBER:GREEN);
+  coolTips.setText(hot||warm?"• Close or force-stop your heaviest app\n• Unplug the charger and remove the case\n• Lower brightness, turn on battery saver\n• Move out of sun; avoid gaming or video until it cools\nAn app can't actively cool hardware; these cut the heat sources.":"No action needed. Open this card again if the phone gets hot.");
   graph.invalidate();
  }
 }
