@@ -45,6 +45,9 @@ Self-experiments (randomised crossover + exact test, morning reminder), sensor a
 v2.4: fail-soft cached analysis, drift-following (forgetting) model, fuzz tests, CSV restore, cold-start prior, why-today explainer, unplug planner, charge-heat model, mobile-data and charger-quality cards, widget and tile, self-experiment on Batter's own cost.
 v2.5: Android-reported state of health beside Batter's index (API 34+), time-at-full nudge, own-cost energy ceiling and analysis CPU, shareable report, welcome card, privacy card, F-Droid-style metadata (`fastlane/`), and Robolectric tests that run the real Android code (sampling, schema upgrade, CSV restore, widget text) on the JVM. Prior-art check in RESEARCH.md. Analysis cost: about 13 ms per run on a 480-sample history (JVM, warm); not measured on a phone.
 
+## v2.6
+Anonymised research export (raw sensor values, hours since start instead of dates, no app names or brightness) and a USB-power-meter check of the charge counter (counter energy vs meter Wh; efficiency must land in 60-100%). Both JVM-tested; the meter check has never been tried with a real meter. Also fixed a clock-dependent test.
+
 ## Not verified on device (be sceptical here)
 - UI layout and rendering on real screens (no emulator available in the build environment).
 - JobScheduler cadence on vivo/other OEM builds; app-standby-bucket throttling of jobs if the app is never opened (use Reliable mode if gaps appear).

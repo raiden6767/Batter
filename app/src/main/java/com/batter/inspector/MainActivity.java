@@ -563,6 +563,7 @@ public class MainActivity extends Activity {
         Ui.btnIn(this, c, "Open Android battery usage", () -> open(Intent.ACTION_POWER_USAGE_SUMMARY, null));
 
         overheadCard(r);
+        refCard();
 
         c = card("Settings");
         Ui.row(this, c, "Base sampling interval", P.l(this, "base", 30) + " min", Ui.TXT);
@@ -580,6 +581,8 @@ public class MainActivity extends Activity {
         line(c, "Everything stays on this phone. Batter has no internet permission, no accounts and no analytics. Raw samples are kept 45 days (diagnostics 7 days); sessions and your choices are kept until you reset.", Ui.TXT);
         Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
         if (P.l(this, "errN", 0) > 0) line(c, "Internal errors caught: " + P.l(this, "errN", 0) + " (last: " + P.s(this, "errLast") + "). Batter kept working using the last good analysis.", Ui.WARN);
+        Ui.btnIn(this, c, "Share anonymised research export", this::exportResearch);
+        small(c, "For battery research: raw sensor values only, hours since the first row instead of dates, no app names, no brightness, no account. You see the file before anything leaves the phone.");
         Ui.btnIn(this, c, "Restore from a Batter CSV export…", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 77));
         Ui.btnIn(this, c, "Reset all Batter data…", () -> new AlertDialog.Builder(this).setTitle("Reset everything?").setMessage("Deletes all samples, sessions, learned profiles, decisions and settings, and restarts learning from zero.")
                 .setPositiveButton("Reset", (d, w) -> Collector.IO.execute(() -> {
@@ -591,7 +594,7 @@ public class MainActivity extends Activity {
         line(c, "Everything stays on this phone. Batter has no internet permission, no account, no ads and no analytics, so it cannot send data anywhere.", Ui.TXT);
         small(c, "Permissions: usage access (which app was in front, for per-app drain), notifications (alerts and tips), connection type (Wi-Fi vs mobile, never the network name), and an optional foreground service for Reliable mode. Export and Share only run when you press them.");
         Ui.btnIn(this, c, "Share a summary report", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Battery report").putExtra(Intent.EXTRA_TEXT, report(r)), "Share report")));
-        small(this.card(null), "Batter 2.5 · passive-first battery intelligence");
+        small(this.card(null), "Batter 2.6 · passive-first battery intelligence");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
@@ -633,6 +636,37 @@ public class MainActivity extends Activity {
         final Uri u = data.getData();
         bg(() -> { try (java.io.InputStream in = getContentResolver().openInputStream(u)) { String csv = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8); CsvIO.Parsed p = CsvIO.parse(csv); int n = Collector.restore(this, p); return n < 0 ? "Not restored: Batter already has data (or the file has no usable rows)." : "Restored " + n + " samples" + (p.skipped > 0 ? " (" + p.skipped + " lines skipped; older exports lack raw columns)" : "") + "."; } catch (Exception e) { return "Could not read that file."; } },
            msg -> { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); select(tab, true); });
+    }
+
+    void exportResearch() {
+        bg(() -> {
+            Units u = new Units(this); List<Db.S> rows = new ArrayList<>(); for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) rows.add(s);
+            return CsvIO.research(rows, "device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nandroid_sdk: " + Build.VERSION.SDK_INT + "\nbatter: 2.6\nunits: cur_div=" + u.curDiv + " sign=" + u.sgn + " chg_div=" + u.chgDiv + "\nrated_mah: " + (Double.isNaN(Insights.get(this).rated) ? "" : (long) Insights.get(this).rated));
+        }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter research export").putExtra(Intent.EXTRA_TEXT, csv), "Share research export")));
+    }
+
+    /** Cross-check the charge counter against a USB power meter's Wh for one charge. */
+    void refCard() {
+        LinearLayout c = card("Check against a USB power meter");
+        small(c, "Optional. Plug in through a USB meter (reset to 0), charge for at least 15 percentage points, then enter the Wh it shows. Batter compares that with what its own charge counter says went into the battery.");
+        final Db.Sess s = Db.get(this).lastSess() != null && Db.get(this).lastSess().type == 1 ? Db.get(this).lastSess() : null; List<Db.Sess> cs = Db.get(this).sessions(System.currentTimeMillis() - 7 * 86400000L, 1);
+        final Db.Sess ch = cs.isEmpty() ? null : cs.get(cs.size() - 1);
+        if (ch == null || ch.c0 == Db.NA || ch.c1 == Db.NA || ch.l1 - ch.l0 < 15) { small(c, "No suitable charge in the last 7 days yet (needs a charge counter and 15+ points)."); }
+        else {
+            line(c, String.format(Locale.US, "Latest charge: %.0f%% → %.0f%%, %s.", ch.l0, ch.l1, Ui.ago(System.currentTimeMillis() - ch.t1)), Ui.TXT);
+            Ui.btnIn(this, c, "Enter meter reading (Wh)…", () -> {
+                EditText e = new EditText(this); e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setHint("e.g. 14.2");
+                new AlertDialog.Builder(this).setTitle("Meter energy for that charge (Wh)").setView(e).setPositiveButton("Check", (d, w) -> {
+                    try {
+                        double wh = Double.parseDouble(e.getText().toString().trim()); Units u = new Units(this); double mAh = u.mAh(ch.c1) - u.mAh(ch.c0), v = 0; int n = 0;
+                        for (Db.S x : Db.get(this).since(ch.t0, true)) if (x.wall <= ch.t1 && x.volt != Db.NA) { v += x.volt / 1000.0; n++; }
+                        Insights.Ref r = Insights.refCheck(mAh, n > 0 ? v / n : 3.85, wh); P.put(this, "refTxt", r.verdict); P.put(this, "refOk", r.ok);
+                    } catch (Exception ex) { P.put(this, "refTxt", "Could not read that number."); }
+                    select(tab, true);
+                }).setNegativeButton("Cancel", null).show();
+            });
+        }
+        if (!P.s(this, "refTxt").isEmpty()) line(c, P.s(this, "refTxt"), P.b(this, "refOk", false) ? Ui.ACC : Ui.WARN);
     }
 
     void export() {

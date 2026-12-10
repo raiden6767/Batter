@@ -7,6 +7,20 @@ import java.util.*;
 final class CsvIO {
     static final class Parsed { List<Db.S> rows = new ArrayList<>(); long curMax, chgMax; int sgn = 1; int skipped; }
 
+    /** Anonymised export for research: no app names, no brightness, no calendar dates (time is hours since the first row plus hour-of-day and weekday). Raw sensor values, so units stay checkable. */
+    static String research(List<Db.S> rows, String meta) {
+        StringBuilder b = new StringBuilder("# batter-research v1\n"); for (String m : meta.split("\n")) b.append("# ").append(m).append('\n');
+        b.append("t_h,hod,dow,level_pct,temp_dC,volt_mV,cur_raw,chg_raw,status,plug,screen,mode,dt_ms,net\n"); if (rows.isEmpty()) return b.toString();
+        long t0 = rows.get(0).wall; Calendar c = Calendar.getInstance();
+        for (Db.S s : rows) {
+            c.setTimeInMillis(s.wall);
+            b.append(String.format(Locale.US, "%.2f,%d,%d,%.1f,", (s.wall - t0) / 3.6e6, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.DAY_OF_WEEK), s.lvl)).append(f(s.temp)).append(',').append(f(s.volt)).append(',').append(f(s.cur)).append(',').append(f(s.chg)).append(',')
+             .append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append(',').append(f(s.dt)).append(',').append(f(s.net)).append('\n');
+        }
+        return b.toString();
+    }
+    private static String f(long v) { return v == Db.NA ? "" : String.valueOf(v); }
+
     static Parsed parse(String csv) {
         Parsed p = new Parsed(); SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US); boolean sgnKnown = false; String[] lines = csv.split("\\r?\\n");
         for (int i = 1; i < lines.length; i++) {
