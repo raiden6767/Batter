@@ -51,6 +51,17 @@ final class Collector {
         int cc = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER); s.chg = cc == Integer.MIN_VALUE || cc <= 0 ? Db.NA : cc;
         s.scr = ctx.getSystemService(PowerManager.class).isInteractive() ? 1 : 0;
         learn(ctx, s.cur, s.chg, s.status, s.plug, true);
+        try { // connection type only: 1 Wi-Fi, 2 mobile data, 3 other, 0 none
+            android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class); android.net.Network nw = cm.getActiveNetwork();
+            android.net.NetworkCapabilities nc = nw == null ? null : cm.getNetworkCapabilities(nw);
+            s.net = nc == null ? 0 : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? 1 : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? 2 : 3;
+        } catch (Exception ignored) { }
+        if (s.scr == 1) { // brightness only means something with the screen on, and only when set by hand (adaptive mode doesn't update the setting)
+            try {
+                android.content.ContentResolver cr2 = ctx.getContentResolver();
+                if (Settings.System.getInt(cr2, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 0) { int br = Settings.System.getInt(cr2, Settings.System.SCREEN_BRIGHTNESS, -1); if (br >= 0) { s.br = br; P.max(ctx, "brMax", br); } }
+            } catch (Exception ignored) { }
+        }
 
         s.dt = prev != null && prev.boot == s.boot && el >= prev.el ? el - prev.el : Db.NA;
         if (mode != DIAG && prev != null) {
@@ -60,16 +71,19 @@ final class Collector {
                 db.event("gap", prev.wall, gap, s.dt == Db.NA ? "Device restarted" : "No sample for " + gap / 60000 + " min (Doze, battery restrictions or app not running)");
             if (s.dt != Db.NA && Usage.has(ctx) && Math.abs((wall - prev.wall) - s.dt) < 120000) {
                 Usage.Iv u = Usage.interval(ctx, prev.wall, wall, prev.scr == 1);
-                if (u != null) { s.on = u.on; s.top = u.top; s.topMs = u.topMs; }
+                if (u != null) { s.on = u.on; s.top = u.top; s.topMs = u.topMs; s.apps = u.apps; }
             }
         }
         db.insert(s);
+        db.saveApps(s.id, s.apps);
         track(db, s, prev);
         checkBuild(ctx, db, wall);
 
         if (mode == PASSIVE || mode == EVENT) {
             if (wall - P.l(ctx, "purge", 0) > 86400000L) { db.purge(wall); P.put(ctx, "purge", wall); }
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
+            try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
+            try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);
@@ -77,6 +91,14 @@ final class Collector {
     }
 
     /** Maintain charging/discharging sessions incrementally so they outlive purged raw samples. */
+    /** Restore an exported history into an empty database (sessions are rebuilt by replaying the normal tracker). Returns the number of rows restored, or -1 if the database already has data. */
+    static synchronized int restore(Context ctx, CsvIO.Parsed p) {
+        Db db = Db.get(ctx); if (db.count() >= 5 || p.rows.isEmpty()) return -1;
+        P.put(ctx, "curMax", p.curMax); P.put(ctx, "chgMax", p.chgMax); P.put(ctx, "sgn", (long) p.sgn); Db.S prev = null;
+        for (Db.S s : p.rows) { db.insert(s); db.saveApps(s.id, s.apps); track(db, s, prev); prev = s; }
+        Insights.rev++; return p.rows.size();
+    }
+
     private static void track(Db db, Db.S s, Db.S prev) {
         int type = s.plug != 0 ? 1 : 0;
         Db.Sess x = db.lastSess();
@@ -110,6 +132,17 @@ final class Collector {
             else if (a.lvl <= 15) { m = 15; why = "Low battery"; }
             else if (System.currentTimeMillis() - P.l(ctx, "alertT", 0) < 6 * 3600000L) { m = 15; why = "Following up a drain anomaly"; }
             else if (idle) { m = Math.max(base, 60); why = "Stable standby"; }
+            else { // information rule: sample when about 2*s/kappa points of drop are expected (see Analytics.nextDelayMin)
+                String[] rt = P.s(ctx, "rates").split(","), fo = P.s(ctx, "fon").split(",");
+                if (rt.length == 2 && fo.length == 24) {
+                    try {
+                        double on = Double.parseDouble(rt[0]), off = Double.parseDouble(rt[1]), f = Double.parseDouble(fo[java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)]);
+                        double rate = f * on + (1 - f) * off;
+                        m = (int) Math.round(Math.max(15, Math.min(120, Analytics.nextDelayMin(rate, 0.25, 15, 120) * base / 30.0)));
+                        why = String.format(java.util.Locale.US, "Information rule: next sample when ~3 points of drop are expected (about %.1f %%/h now)", rate);
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
         }
         P.put(ctx, "nd", m); P.put(ctx, "ndWhy", why);
         return m;

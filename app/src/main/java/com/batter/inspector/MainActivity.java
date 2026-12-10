@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         });
     }
     /** Builds the full analysis off the UI thread. */
-    void report(Consumer<Insights.Report> done) { bg(() -> Insights.build(this), r -> { rep = r; done.accept(r); }); }
+    void report(Consumer<Insights.Report> done) { bg(() -> Insights.get(this), r -> { rep = r; done.accept(r); }); }
 
     LinearLayout card(String t) { return Ui.card(this, content, t); }
     TextView line(LinearLayout c, CharSequence s, int col) { return Ui.line(this, c, s, 14, col, false, 6); }
@@ -143,9 +143,12 @@ public class MainActivity extends Activity {
             tRunSub.setText(ct > 0 ? "Estimate from the charger and battery controller" : "The phone did not report a charge-time estimate");
         } else {
             Insights.Eta e = rep == null ? null : rep.eta(lvl);
-            if (e != null) {
+            boolean live = !Double.isNaN(mA) && mA < -5 && !Double.isNaN(mAh);
+            if (e != null && !("typical".equals(e.basis) && live)) {
                 tRun.setText("≈ " + Ui.dur(e.h) + " left");
-                tRunSub.setText(String.format(Locale.US, "Likely %s–%s · confidence %s · from your own usage rhythm", Ui.dur(e.lo), Ui.dur(e.hi), e.conf));
+                if ("typical".equals(e.basis)) tRunSub.setText(String.format(Locale.US, "Typical-phone estimate scaled to your battery (%s–%s). It sharpens as Batter learns you.", Ui.dur(e.lo), Ui.dur(e.hi)));
+                else
+                tRunSub.setText(String.format(Locale.US, "Likely %s–%s (80%%, %s) · confidence %s · from your own rhythm", Ui.dur(e.lo), Ui.dur(e.hi), e.basis, e.conf));
             } else if (!Double.isNaN(mA) && mA < -5 && !Double.isNaN(mAh)) {
                 tRun.setText("≈ " + Ui.dur(mAh / -mA) + " at this draw");
                 tRunSub.setText("Instant estimate from live current (low confidence). Batter is still learning your pattern.");
@@ -163,6 +166,17 @@ public class MainActivity extends Activity {
             Ui.bar(this, c, "Runtime model", String.format(Locale.US, "%.1f / %d h observed", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
             Ui.bar(this, c, "Standby baseline", r.runsHave + " / " + r.runsNeed + " screen-off runs", r.runsHave / (double) r.runsNeed, Ui.BLUE);
         }
+        LinearLayout mon = card("Monitoring");
+        line(mon, r.last == null ? "Waiting for the first sample. Passive mode takes one every 15–120 minutes." : "Active · last sample " + Ui.ago(System.currentTimeMillis() - r.last.wall) + " · " + r.nSamples + " samples · " + r.daysOfData + " day(s) of discharge data", Ui.TXT);
+        if (r.plan != null) {
+            LinearLayout c = card("Plan ahead");
+            line(c, String.format(Locale.US, "≈ %.0f%% when you usually plug in (%02d:00)", r.plan.mid, r.plan.hour), Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
+            small(c, String.format(Locale.US, "Likely %.0f–%.0f%% in %s, from your own rates and daily rhythm. Plug-in hour is your most common start time (%d charges).", r.plan.lo, r.plan.hi, Ui.dur(r.plan.hours), r.habits.n));
+        }
+        expToday();
+        sufficiencyCard(r);
+        explainCard(r);
+        whatIfCard(r);
         if (r.sess != null && r.last != null) {
             LinearLayout c = card(r.sess.type == 1 ? "This charge" : "Since unplugged");
             if (r.sess.type == 0) {
@@ -195,6 +209,109 @@ public class MainActivity extends Activity {
         content = prev;
     }
 
+    // ------------------------------------------------------------------ EXPERIMENTS / WHAT-IF / SENSORS / HEALTH
+    void expToday() {
+        Trial.Plan p = Trial.load(this); if (p == null) return;
+        String arm = Trial.armOn(p, Trial.today()); if (arm == null) return;
+        int day = (int) (Trial.today() - p.start) + 1; LinearLayout c = card("Experiment · day " + day + " of " + 2 * p.pairs);
+        line(c, p.title, Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
+        boolean b = arm.equals("B"), done = p.done.contains(Trial.today());
+        line(c, b ? "Today: " + p.armB : "Today: leave everything as you normally do.", b ? Ui.WARN : Ui.TXT);
+        small(c, "The order of days was drawn by coin flip, so habits and weekdays cannot line up with the setting. Batter compares drain after adjusting for how much you used the screen.");
+        if (p.key.equals("self")) small(c, "Automatic: Batter flips its own mode by itself; there is nothing for you to do.");
+        else if (b && !done) Ui.btnIn(this, c, "Done: I'm following it today", () -> { Trial.confirmToday(this); select(0, true); });
+        else if (b) small(c, "Confirmed for today. Thank you.");
+        Ui.btnIn(this, c, "Stop this experiment", () -> { Trial.cancel(this); select(0, true); });
+    }
+
+    void trialsCard(Insights.Report r) {
+        LinearLayout c = card("Self-experiments"); Trial.Plan p = Trial.load(this);
+        line(c, "Find out whether a setting really helps YOUR battery. Batter randomises which days you use it (6 pairs, 12 days), adjusts for screen time, and gives a result with an exact randomisation p-value. Nothing is changed for you.", Ui.DIM);
+        if (p != null) line(c, "Running: " + p.title + " (" + Math.max(0, Math.min(2 * p.pairs, Trial.today() - p.start)) + " of " + 2 * p.pairs + " days done). Today's instruction is on the Now tab.", Ui.WARN);
+        else {
+            for (String[] x : Trial.PRESETS) Ui.btnIn(this, c, "Test: " + x[1], () -> { Trial.start(this, x[0], x[1], x[2], null, 6); Toast.makeText(this, "Started. Check the Now tab each morning.", Toast.LENGTH_LONG).show(); select(3, true); });
+            for (Insights.AppA a : r.apps) { if (a.hours < 1.5) continue; final String lab = Usage.label(this, a.pkg); Ui.btnIn(this, c, "Test: restrict " + lab, () -> { Trial.start(this, "app", "Restrict " + lab, "Set " + lab + " to Restricted background usage all day (Android app settings → Battery)", a.pkg, 6); select(3, true); }); break; }
+        }
+        String h = P.s(this, "xpHist"); if (!h.isEmpty()) { small(c, "Past results"); for (String l : h.split("\n")) { if (!l.isEmpty()) line(c, l, Ui.TXT); } }
+    }
+
+    void whatIfCard(Insights.Report r) {
+        if (r.last == null || r.eta(r.last.lvl) == null || r.last.plug != 0) return;
+        final LinearLayout c = card("What if…"); final double lvl = r.last.lvl;
+        final TextView out = Ui.line(this, c, "", 14, Ui.TXT, true, 6);
+        final SeekBar scr = new SeekBar(this); scr.setMax(100); scr.setProgress(50); // 50%..150% of your screen-on time
+        final TextView ls = small(c, ""); c.addView(scr);
+        final SeekBar br = new SeekBar(this); br.setMax(40); final TextView lb = small(c, "");
+        final boolean hasBr = r.bright != null && r.bright.ok; if (hasBr) c.addView(br);
+        final Insights.AppA top = r.apps.isEmpty() || Double.isNaN(r.apps.get(0).lo) ? null : r.apps.get(0);
+        final SeekBar cut = new SeekBar(this); cut.setMax(100); final TextView lc = small(c, ""); if (top != null) c.addView(cut);
+        final Runnable upd = () -> {
+            double sc = 0.5 + scr.getProgress() / 100.0, db = -br.getProgress() / 100.0, ct = cut.getProgress() / 100.0;
+            ls.setText(String.format(Locale.US, "Screen-on time: %.0f%% of your usual", sc * 100)); lb.setText(hasBr ? String.format(Locale.US, "Brightness: %.0f points lower", -db * 100) : ""); lc.setText(top == null ? "" : String.format(Locale.US, "Use %s %.0f%% less", Usage.label(this, top.pkg), ct * 100));
+            double[] w = Insights.whatIf(r, lvl, db, sc, top == null ? null : top.pkg, ct);
+            out.setText(String.format(Locale.US, "%s left (now %s) · likely %s–%s", Ui.dur(w[1]), Ui.dur(w[0]), Ui.dur(w[2]), Ui.dur(w[3])));
+        };
+        SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() { public void onProgressChanged(SeekBar b, int p, boolean u) { upd.run(); } public void onStartTrackingTouch(SeekBar b) { } public void onStopTrackingTouch(SeekBar b) { } };
+        scr.setOnSeekBarChangeListener(l); br.setOnSeekBarChangeListener(l); cut.setOnSeekBarChangeListener(l); upd.run();
+        small(c, "Counterfactual from your fitted model, not a promise. Ranges use the brightness and per-app uncertainty where available.");
+    }
+
+    void sensorCard(Insights.Report r) {
+        LinearLayout c = card("Sensor check");
+        Insights.Audit a = r.audit;
+        if (a == null || Double.isNaN(a.ctrNoise)) small(c, "Charge counter: not enough paired data yet (or this phone has none). Batter then relies on the level alone.");
+        else line(c, String.format(Locale.US, "Charge counter vs level: noise ≈ %.2f points (%s). Batter weights it accordingly when smoothing.", Math.sqrt(a.ctrNoise), a.ctrNoise < 0.3 ? "very consistent" : a.ctrNoise < 1.5 ? "usable" : "noisy, mostly ignored"), Ui.TXT);
+        if (a != null && !Double.isNaN(a.curRatio)) line(c, String.format(Locale.US, "Current sensor vs charge counter: %.2f× (%d diagnostic run%s). %s", a.curRatio, a.curSessions, a.curSessions == 1 ? "" : "s", Math.abs(a.curRatio - 1) < 0.2 ? "They agree." : "They disagree; this phone's current reading is probably scaled or in different units, so power figures may be off."), Math.abs(a.curRatio - 1) < 0.2 ? Ui.TXT : Ui.WARN);
+        else small(c, "Run a 30-minute diagnostic while unplugged to cross-check the current sensor against the charge counter.");
+        small(c, "Three independent views of the same energy flow (level, counter, current) audit each other; no sensor is trusted blindly.");
+    }
+
+    void healthCard(Insights.Report r) {
+        LinearLayout c = card("Health outlook"); Insights.Health h = r.health;
+        if (h != null && !Double.isNaN(h.indexPct)) {
+            line(c, String.format(Locale.US, "Charge delivered across your usual mid-range window is %.0f%% of what Batter first measured (%d partial charges).", h.indexPct, h.n), Ui.TXT);
+            if (h.rulDays != null) line(c, String.format(Locale.US, "At the current fade (square-root-of-time law) it would be 10%% below that in about %s (likely %s–%s).", months(h.rulDays[0]), months(h.rulDays[1]), months(h.rulDays[2])), Ui.TXT);
+            small(c, String.format(Locale.US, "Window %.2f–%.2f V%s, with the resistive drop removed. Needs no full charge. Relative to when Batter started, not to the factory rating.", h.v1, h.v2, r.ocv != null && r.ocv.bins > 0 ? " from this phone's learned open-circuit curve" : " (default; the curve is not learned yet)"));
+        } else small(c, "Needs about 8 partial charges over 3+ weeks, with a working charge counter" + (h == null ? "." : " (" + h.n + " usable so far)."));
+        Insights.Wear w = r.wear;
+        if (w != null && w.perDay > 0) {
+            line(c, String.format(Locale.US, "Ageing stress: %.1f× the gentlest case (50%% charge, 25 °C), last %.0f days.", w.perDay, w.days), Ui.TXT);
+            small(c, String.format(Locale.US, "Sitting above 80%% accounts for about %.0f%% of it; heat above 30 °C about %.0f%%. Heuristic formula (charge level × Arrhenius-style heat factor), not measured for your cell.", Math.max(0, w.shareHighSoc) * 100, Math.max(0, w.shareHeat) * 100));
+        }
+    }
+    static String months(double days) { return days < 60 ? Math.round(days) + " days" : String.format(Locale.US, "%.0f months", days / 30.4); }
+
+    void sufficiencyCard(Insights.Report r) {
+        if (r.last == null || r.last.plug == 0) return; Insights.Suff f = Insights.sufficiency(r); if (f == null) return;
+        LinearLayout c = card("Unplug planner");
+        if (f.impossible) line(c, String.format(Locale.US, "Your usual stretch until %02d:00 (%s) is too uncertain or heavy for less than a full charge.", f.hour, Ui.dur(f.horizonH)), Ui.TXT);
+        else line(c, String.format(Locale.US, "%.0f%% is enough until %02d:00 (%s) with about 90%% confidence, keeping a 15%% reserve.%s", f.need, f.hour, Ui.dur(f.horizonH), r.last.lvl >= f.need ? " You are there: unplugging now avoids extra time at high charge." : ""), r.last.lvl >= f.need ? Ui.WARN : Ui.TXT);
+        small(c, (f.calibrated ? "The margin is calibrated on your own past forecast errors." : "Provisional margin (+30%) until Batter has enough past forecasts to calibrate.") + " Batter cannot stop charging; this only tells you when it is safe to unplug.");
+    }
+
+    void explainCard(Insights.Report r) {
+        Insights.Explain x = Insights.explain(r); if (x == null) return; double gap = x.obs - x.base;
+        LinearLayout c = card("Why the last 24 h");
+        line(c, String.format(Locale.US, "Used %.0f battery points over %.0f h; a typical day at the same hours costs about %.0f (%+.0f).", x.obs, x.hours, x.base, gap), Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
+        String[] n = {"Screen time", "Brightness", "Heavier use while the screen was on", "Standby"}; double[] v = {x.screen, x.bright, x.onOther, x.off};
+        Integer[] o = {0, 1, 2, 3}; Arrays.sort(o, (a, b) -> Double.compare(Math.abs(v[b]), Math.abs(v[a])));
+        for (int i : o) if (Math.abs(v[i]) >= 0.7) line(c, String.format(Locale.US, "%s: %+.1f", n[i], v[i]), v[i] > 0 ? Ui.WARN : Ui.TXT);
+        small(c, "A decomposition against your own fitted rates (parts add up exactly to the gap). It explains where the difference sits; it does not prove a cause.");
+    }
+
+    void contextCard(Insights.Report r) {
+        if (r.net != null) {
+            LinearLayout c = card("Mobile data");
+            if (r.net.ok) { line(c, String.format(Locale.US, "Mobile data costs about +%.1f %%/h on screen (likely %.1f–%.1f) and +%.2f %%/h in standby (likely %.2f–%.2f) versus Wi-Fi/offline.", r.net.onExtra, r.net.onLo, r.net.onHi, r.net.offExtra, r.net.offLo, r.net.offHi), Ui.TXT); small(c, String.format(Locale.US, "%.0f%% of your discharge time was on mobile data. Connection type is sampled at the interval ends, so this is approximate.", r.net.mobileShare * 100)); }
+            else small(c, r.net.why == null ? "Collecting data." : r.net.why);
+        }
+        for (Insights.Charger ch : r.chargers) {
+            LinearLayout c = card("Charger · " + (ch.src == 1 ? "AC" : ch.src == 2 ? "USB" : ch.src == 4 ? "wireless" : "type " + ch.src));
+            line(c, String.format(Locale.US, "Delivers ≈ %.1f W lately versus %.1f W earlier (%d charges).", ch.recentW, ch.refW, ch.n), ch.flag ? Ui.WARN : Ui.TXT);
+            small(c, ch.flag ? String.format(Locale.US, "That is %.0f%% less, with a cool battery. A worn cable or charger is the usual cause; try another cable before blaming the battery.", ch.dropPct) : "Steady: no sign of a degrading cable or charger.");
+        }
+    }
+
     // ------------------------------------------------------------------ HISTORY
     void history() {
         title("History", "Everything here is computed on this phone");
@@ -208,7 +325,7 @@ public class MainActivity extends Activity {
         content.addView(chips);
         final LinearLayout ph = card("Loading"); line(ph, "Reading your history…", Ui.DIM);
         final int hrsSel = histHours;
-        bg(() -> { Insights.Report r = Insights.build(this); return new Object[]{r, Db.get(this).since(System.currentTimeMillis() - hrsSel * 3600000L, false)}; }, o -> {
+        bg(() -> { Insights.Report r = Insights.get(this); return new Object[]{r, Db.get(this).since(System.currentTimeMillis() - hrsSel * 3600000L, false)}; }, o -> {
             content.removeView(ph); fillHistory((Insights.Report) o[0], (List<Db.S>) o[1], hrsSel);
         });
     }
@@ -261,6 +378,8 @@ public class MainActivity extends Activity {
             if (!Double.isNaN(r.rated)) line(c, String.format(Locale.US, "About %.0f%% of the %.0f mAh rating", Math.min(100, r.cap.med / r.rated * 100), r.rated), Ui.TXT);
             small(c, "From " + r.cap.n + " charge/discharge sessions spanning 25+ percentage points, using the charge counter. This is an estimate, not a manufacturer measurement, and varies with temperature.");
         } else small(c, "Needs charge or discharge sessions covering at least 25 percentage points with a working charge counter (" + r.cap.n + " so far). Many phones do not report a charge counter at all.");
+        if (r.trend != null) small(c, String.format(Locale.US, "Trend: %+.1f%% per 30 days (Theil–Sen over %d sessions; robust to outliers, but noisy by nature).", r.trend.pctPer30d, r.trend.n));
+        small(c, String.format(Locale.US, "Used about %.1f equivalent full cycles in the last 30 days (at least; gaps are not counted).", r.cycles));
         if (Double.isNaN(r.rated)) Ui.btnIn(this, c, "Enter rated capacity (mAh)…", this::askRated);
     }
     void askRated() {
@@ -274,10 +393,10 @@ public class MainActivity extends Activity {
     void apps() {
         title("Apps", "Foreground usage and associated drain");
         LinearLayout c = card("How to read this");
-        line(c, "Usage time is not battery use. “Associated drain” only appears when one app clearly dominated screen time over several intervals; it shows correlation, not cause. Star an app to mark it important, so Batter never suggests restricting it.", Ui.DIM);
+        line(c, "Usage time is not battery use. The per-app rate comes from fitting every interval together, so time with several apps is split between them. It is a statistical estimate, not a measurement or proof of cause. Star an app to mark it important, so Batter never suggests restricting it.", Ui.DIM);
         if (!Usage.has(this)) { line(c, "Usage access is off.", Ui.WARN); Ui.btnIn(this, c, "Grant usage access", () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS, null)); return; }
         final LinearLayout list = card("Last 24 hours"); line(list, "Loading…", Ui.DIM);
-        bg(() -> new Object[]{Usage.top24h(this, 25), Db.get(this).important(), Insights.build(this)}, o -> {
+        bg(() -> new Object[]{Usage.top24h(this, 25), Db.get(this).important(), Insights.get(this)}, o -> {
             list.removeAllViews(); list.addView(Ui.tv(this, "LAST 24 HOURS", 11, Ui.DIM, true));
             List<Object[]> l = (List<Object[]>) o[0]; Set<String> imp = (Set<String>) o[1]; Insights.Report r = (Insights.Report) o[2]; rep = r;
             if (l.isEmpty()) line(list, "No app usage recorded yet.", Ui.DIM);
@@ -289,7 +408,7 @@ public class MainActivity extends Activity {
         LinearLayout txt = new LinearLayout(this); txt.setOrientation(LinearLayout.VERTICAL);
         txt.addView(Ui.tv(this, Usage.label(this, pkg), 15, Ui.TXT, true));
         String sub = (ms / 60000 >= 60 ? ms / 3600000 + " h " + (ms / 60000 % 60) + " min" : ms / 60000 + " min") + " in front";
-        for (Insights.AppA a : r.apps) if (a.pkg.equals(pkg)) sub += String.format(Locale.US, " · associated drain %.1f %%/h (%d intervals%s)", a.rate, a.n, Double.isNaN(a.ratio) ? "" : String.format(Locale.US, ", %.1f× typical", a.ratio));
+        for (Insights.AppA a : r.apps) if (a.pkg.equals(pkg)) sub += String.format(Locale.US, " · est. %.1f %%/h while in use%s (%d intervals%s)", a.rate, Double.isNaN(a.lo) ? "" : String.format(Locale.US, " (likely %.1f–%.1f)", a.lo, a.hi), a.n, Double.isNaN(a.ratio) ? "" : String.format(Locale.US, ", %.1f× typical", a.ratio));
         txt.addView(Ui.tv(this, sub, 12, Ui.DIM, false));
         row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
         final boolean[] on = {imp.contains(pkg)};
@@ -311,14 +430,47 @@ public class MainActivity extends Activity {
         if (r.anom != null && r.anom.state != null) line(c, r.anom.state, r.anom.flag ? Ui.WARN : Ui.TXT);
         if (r.anom != null && r.anom.run != null && r.anom.n >= 8) small(c, String.format(Locale.US, "Latest standby run %.2f %%/h · your median %.2f %%/h · robust z %.1f", r.anom.run.rate, r.anom.med, r.anom.z));
         if (r.postUpdate != null) line(c, r.postUpdate, Ui.TXT);
+        if (r.cp != null && r.cpRuns > 0) line(c, String.format(Locale.US, "Baseline shift: %.0f%% probability that your typical standby drain changed from %.2f to %.2f %%/h about %d runs ago.", r.cp.pRecent * 100, r.cpBefore, r.cpAfter, r.cpRuns), Ui.WARN);
+        if (r.anom != null && r.anom.n >= 8) small(c, String.format(Locale.US, "Alert rule: sequential evidence test (score %.1f of %.0f needed). By construction it raises a false alert at most about once per %.0f tested standby runs (roughly 8 weeks).", r.anom.sr, Insights.FA_RUNS, Insights.FA_RUNS));
         small(c, "Data: " + r.nSamples + " samples · " + r.ivs.size() + " usable intervals · " + String.format(Locale.US, "%.1f", r.hours) + " h of discharge in the last 14 days");
+        c = card("Self-check");
+        if (r.back == null) small(c, "Batter tests its own predictions against what actually happened once there are about 5 comparable 3-hour windows.");
+        else {
+            line(c, String.format(Locale.US, "Over %d past 3-hour windows (each predicted only from earlier data) the typical error was %.1f battery points, bias %+.1f. A flat-rate guess is off by %.1f, so the model is %s.", r.back.n, r.back.mae3, r.back.bias, r.back.naive, r.back.skill > 0.05 ? String.format(Locale.US, "%.0f%% better", r.back.skill * 100) : "not clearly better yet"), Ui.TXT);
+            small(c, String.format(Locale.US, "What each ingredient buys (error in points): flat rate %.1f → on/off split %.1f → + hour-of-day rhythm %.1f → + weekday/weekend %.1f.", r.back.mae[0], r.back.mae[1], r.back.mae[2], r.back.mae[3]));
+            if (!Double.isNaN(r.back.qHi) && r.back.nT >= 10) small(c, String.format(Locale.US, "The runtime range is calibrated on %d of your own past forecasts: the real time to drain was within %+.0f%% … %+.0f%% of predicted 80%% of the time. On the newest %d forecasts, held out from that calibration, it held %s.", r.back.nT, r.back.qLo * 100, r.back.qHi * 100, r.back.nTest, Double.isNaN(r.back.cover) ? "not enough data to check" : String.format(Locale.US, "%.0f%% of the time", r.back.cover * 100)));
+            else small(c, "The runtime range uses a bootstrap until about 10 comparable forecasts exist; then it is calibrated on your own forecast errors.");
+        }
+        trialsCard(r); sensorCard(r); healthCard(r); contextCard(r);
+        Insights.Bright br = r.bright;
+        if (br != null) {
+            c = card("Brightness");
+            if (br.ok) {
+                line(c, String.format(Locale.US, "Screen brightness costs about %.1f–%.1f %%/h from dim to full.", br.lo, br.hi), Ui.TXT);
+                if (br.savePerH > 0.2) small(c, String.format(Locale.US, "You usually run at about %.0f%%. Dropping to 30%% would save at least %.1f %%/h while the screen is on.", br.med * 100, br.savePerH));
+                small(c, "Fitted jointly with everything else, with a range from resampled days. Uses the manual brightness setting; it cannot see adaptive brightness.");
+            } else small(c, br.why == null ? "Collecting data." : br.why);
+        }
+        if (r.res != null && r.res.n >= 5) {
+            c = card("Battery resistance");
+            line(c, String.format(Locale.US, "≈ %.0f mΩ effective DC resistance (middle half %.0f mΩ wide, %d measurements)", r.res.mOhm, r.res.iqr, r.res.n), Ui.TXT);
+            small(c, "From the voltage jump when current changes sharply at the same charge level (mostly plugging in and unplugging). A rising trend is an ageing signal that does not depend on capacity; the number itself includes charger and chemistry effects.");
+            if (!Double.isNaN(r.res.trend30)) small(c, String.format(Locale.US, "Trend: %+.0f mΩ per 30 days over %d days.", r.res.trend30, r.res.days));
+        }
+        if (r.therm != null && !Double.isNaN(r.therm.tau)) {
+            c = card("Thermal behaviour");
+            line(c, String.format(Locale.US, "Battery temperature settles with a time constant of ≈ %.0f min (±%.0f).", r.therm.tau, r.therm.seTau), Ui.TXT);
+            if (r.therm.hasGain) small(c, String.format(Locale.US, "Heats ≈ %.1f °C per watt above its surroundings%s.", r.therm.gain, Double.isNaN(r.chargeW) ? "" : String.format(Locale.US, "; at your usual charging power (%.0f W) that is ≈ +%.0f °C", r.chargeW, r.therm.gain * r.chargeW)));
+            if (r.therm.hasGain && !Double.isNaN(r.chargeW) && r.last != null && r.last.temp != Db.NA) { double t60 = Insights.chargeHeat(r.therm, r.chargeW, r.last.temp / 10.0, 60), tEq = Insights.chargeHeat(r.therm, r.chargeW, r.last.temp / 10.0, 1e6); line(c, String.format(Locale.US, "Charging at your usual %.0f W: ≈ %.0f °C after an hour, settling near %.0f °C.%s", r.chargeW, t60, tEq, tEq >= 40 ? " That is hot: charge with the screen off, out of a case or sun, or on a lower-power charger." : ""), tEq >= 40 ? Ui.WARN : Ui.TXT); }
+            small(c, "Fitted from diagnostic sessions only (first-order model dT/dt = c − kT + hP).");
+        } else if (r.therm != null) small(card("Thermal behaviour"), "Run a 30–60 minute diagnostic with some load to measure how fast your battery heats and cools.");
         if (r.recs.isEmpty()) { c = card("Recommendations"); line(c, "Nothing deserves attention right now. Batter stays quiet until the evidence supports a suggestion.", Ui.TXT); }
         for (Insights.Rec x : r.recs) recCard(x, r);
         if (!r.outcomes.isEmpty()) { c = card("Outcomes of changes you made"); for (String s : r.outcomes) line(c, s, Ui.TXT); }
         diagCard();
         c = card("Recent events"); SimpleDateFormat sf = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
         List<Db.Ev> ev = Db.get(this).events(System.currentTimeMillis() - 14 * 86400000L, null, 10);
-        if (ev.isEmpty()) small(c, "None."); for (Db.Ev e : ev) small(c, sf.format(new Date(e.t)) + " · " + (e.type.equals("gap") ? "Gap · " : e.type.equals("os") ? "Update · " : e.type.equals("alert") ? "Alert · " : "Diagnostic · ") + (e.type.equals("diag") ? Ui.dur(e.dur / 3.6e6) : e.info));
+        if (ev.isEmpty()) small(c, "None."); for (Db.Ev e : ev) small(c, sf.format(new Date(e.t)) + " · " + (e.type.equals("gap") ? "Gap · " : e.type.equals("os") ? "Update · " : e.type.equals("alert") ? "Alert · " : e.type.equals("error") ? "Error · " : "Diagnostic · ") + (e.type.equals("diag") ? Ui.dur(e.dur / 3.6e6) : e.info));
         c = card("How much to trust a number");
         small(c, "1 Measured: read directly from the phone.\n2 Derived: calculated from valid measurements.\n3 Associated: statistical link, not proof of cause.\n4 Heuristic: rule-of-thumb inference.\n5 Unknown: shown as “n/a”, never replaced by zero.");
     }
@@ -410,12 +562,17 @@ public class MainActivity extends Activity {
         final boolean al = P.b(this, "alerts", true);
         Ui.row(this, c, "Drain alerts", al ? "on" : "off", Ui.TXT);
         Ui.btnIn(this, c, al ? "Turn alerts off" : "Turn alerts on", () -> { P.put(this, "alerts", !al); select(4, true); });
+        final boolean sf = P.b(this, "suff", true);
+        Ui.row(this, c, "“You can unplug now” tips", sf ? "on" : "off", Ui.TXT);
+        Ui.btnIn(this, c, sf ? "Turn unplug tips off" : "Turn unplug tips on", () -> { P.put(this, "suff", !sf); select(4, true); });
         Ui.row(this, c, "Rated capacity", Double.isNaN(r.rated) ? "unknown" : String.format(Locale.US, "%.0f mAh", r.rated), Ui.TXT);
         Ui.btnIn(this, c, "Set rated capacity…", this::askRated);
 
         c = card("Your data");
         line(c, "Everything stays on this phone. Batter has no internet permission, no accounts and no analytics. Raw samples are kept 45 days (diagnostics 7 days); sessions and your choices are kept until you reset.", Ui.TXT);
-        Ui.btnIn(this, c, "Export last 7 days (CSV)", this::export);
+        Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
+        if (P.l(this, "errN", 0) > 0) line(c, "Internal errors caught: " + P.l(this, "errN", 0) + " (last: " + P.s(this, "errLast") + "). Batter kept working using the last good analysis.", Ui.WARN);
+        Ui.btnIn(this, c, "Restore from a Batter CSV export…", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 77));
         Ui.btnIn(this, c, "Reset all Batter data…", () -> new AlertDialog.Builder(this).setTitle("Reset everything?").setMessage("Deletes all samples, sessions, learned profiles, decisions and settings, and restarts learning from zero.")
                 .setPositiveButton("Reset", (d, w) -> Collector.IO.execute(() -> {
                     MonitorService.stop(this); Db.reset(this); P.sp(this).edit().clear().apply(); P.put(this, "since", System.currentTimeMillis());
@@ -441,15 +598,23 @@ public class MainActivity extends Activity {
         small(c, "Measured directly: CPU time per sample, runs and storage. Not measurable by an ordinary app: Batter's exact energy use. Android's own battery usage screen shows its estimate for Batter, and you can compare modes there.");
     }
 
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data); if (req != 77 || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri u = data.getData();
+        bg(() -> { try (java.io.InputStream in = getContentResolver().openInputStream(u)) { String csv = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8); CsvIO.Parsed p = CsvIO.parse(csv); int n = Collector.restore(this, p); return n < 0 ? "Not restored: Batter already has data (or the file has no usable rows)." : "Restored " + n + " samples" + (p.skipped > 0 ? " (" + p.skipped + " lines skipped; older exports lack raw columns)" : "") + "."; } catch (Exception e) { return "Could not read that file."; } },
+           msg -> { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); select(tab, true); });
+    }
+
     void export() {
         bg(() -> {
-            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode\n");
+            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode,elapsed_ms,boot,dt_ms,on_ms,top,top_ms,brightness,cur_raw,chg_raw,net\n");
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
-            for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 7 * 86400000L, true)) {
+            for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) {
                 double mA = u.mA(s.cur), mAh = u.mAh(s.chg);
                 sb.append(f.format(new Date(s.wall))).append(',').append(String.format(Locale.US, "%.1f", s.lvl)).append(',').append(s.temp == Db.NA ? "" : String.format(Locale.US, "%.1f", s.temp / 10.0)).append(',')
                   .append(s.volt == Db.NA ? "" : String.format(Locale.US, "%.3f", s.volt / 1000.0)).append(',').append(Double.isNaN(mA) ? "" : String.format(Locale.US, "%.0f", mA)).append(',').append(Double.isNaN(mAh) ? "" : String.format(Locale.US, "%.0f", mAh))
-                  .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append('\n');
+                  .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append(',').append(s.el).append(',').append(s.boot).append(',').append(s.dt == Db.NA ? "" : s.dt).append(',').append(s.on == Db.NA ? "" : s.on)
+                  .append(',').append(s.top == null ? "" : s.top).append(',').append(s.topMs == Db.NA ? "" : s.topMs).append(',').append(s.br == Db.NA ? "" : s.br).append(',').append(s.cur == Db.NA ? "" : s.cur).append(',').append(s.chg == Db.NA ? "" : s.chg).append(',').append(s.net == Db.NA ? "" : s.net).append('\n');
             }
             return sb.toString();
         }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter export").putExtra(Intent.EXTRA_TEXT, csv), "Export")));

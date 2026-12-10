@@ -19,35 +19,38 @@ final class Db extends SQLiteOpenHelper {
     static synchronized Db get(Context c) { if (inst == null) inst = new Db(c.getApplicationContext()); return inst; }
     static synchronized void reset(Context c) {
         if (inst != null) { inst.close(); inst = null; }
-        c.getApplicationContext().deleteDatabase(FILE);
+        c.getApplicationContext().deleteDatabase(FILE); Insights.rev++;
     }
-    private Db(Context c) { super(c, FILE, null, 1); }
+    private Db(Context c) { super(c, FILE, null, 4); }
 
     @Override public void onConfigure(SQLiteDatabase d) { setWriteAheadLoggingEnabled(true); }
     @Override public void onCreate(SQLiteDatabase d) {
         // s: one battery observation. wall = calendar time, el = monotonic (elapsedRealtime), boot = boot count.
         // dt = monotonic ms since previous sample (same boot only). on/top* = screen-on ms and dominant foreground app in (prev,this].
-        d.execSQL("CREATE TABLE s(id INTEGER PRIMARY KEY,wall INTEGER,el INTEGER,boot INTEGER,mode INTEGER,lvl REAL,volt INTEGER,temp INTEGER,cur INTEGER,chg INTEGER,status INTEGER,plug INTEGER,scr INTEGER,dt INTEGER,on_ms INTEGER,top TEXT,top_ms INTEGER)");
+        d.execSQL("CREATE TABLE s(id INTEGER PRIMARY KEY,wall INTEGER,el INTEGER,boot INTEGER,mode INTEGER,lvl REAL,volt INTEGER,temp INTEGER,cur INTEGER,chg INTEGER,status INTEGER,plug INTEGER,scr INTEGER,dt INTEGER,on_ms INTEGER,top TEXT,top_ms INTEGER,br INTEGER,net INTEGER)");
         d.execSQL("CREATE INDEX s_wall ON s(wall)");
         // sess: charging (type 1) / discharging (type 0) sessions, kept long after raw samples are purged.
         d.execSQL("CREATE TABLE sess(id INTEGER PRIMARY KEY,type INTEGER,t0 INTEGER,t1 INTEGER,e0 INTEGER,e1 INTEGER,boot INTEGER,l0 REAL,l1 REAL,c0 INTEGER,c1 INTEGER,tmin INTEGER,tmax INTEGER,peak INTEGER,src INTEGER,gaps INTEGER,n INTEGER,hi_ms INTEGER)");
         d.execSQL("CREATE TABLE ev(id INTEGER PRIMARY KEY,t INTEGER,type TEXT,dur INTEGER,info TEXT)");
         d.execSQL("CREATE TABLE app(pkg TEXT PRIMARY KEY,imp INTEGER)");
+        createApps(d);
         d.execSQL("CREATE TABLE rec(id INTEGER PRIMARY KEY,k TEXT,pkg TEXT,title TEXT,t INTEGER,dec INTEGER,base REAL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { /* v1: nothing to migrate yet */ }
+    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { if (o < 2) createApps(d); if (o < 3) d.execSQL("ALTER TABLE s ADD COLUMN br INTEGER"); if (o < 4) d.execSQL("ALTER TABLE s ADD COLUMN net INTEGER"); }
+    // sa: foreground ms per app inside the interval that ended at sample sid (top 5), for the multi-app regression.
+    private static void createApps(SQLiteDatabase d) { d.execSQL("CREATE TABLE IF NOT EXISTS sa(sid INTEGER,pkg TEXT,ms INTEGER)"); d.execSQL("CREATE INDEX IF NOT EXISTS sa_sid ON sa(sid)"); }
 
     // ---------- samples ----------
     static final class S {
-        long id, wall, el, boot, dt = NA, on = NA, topMs = NA, volt = NA, temp = NA, cur = NA, chg = NA;
-        int mode, status, plug, scr; double lvl; String top;
+        long id, wall, el, boot, dt = NA, on = NA, topMs = NA, volt = NA, temp = NA, cur = NA, chg = NA, br = NA, net = NA; // br: manual screen-brightness setting (NA when adaptive/unknown)
+        int mode, status, plug, scr; double lvl; String top; java.util.Map<String, Long> apps;
     }
-    private static final String COLS = "id,wall,el,boot,mode,lvl,volt,temp,cur,chg,status,plug,scr,dt,on_ms,top,top_ms";
+    private static final String COLS = "id,wall,el,boot,mode,lvl,volt,temp,cur,chg,status,plug,scr,dt,on_ms,top,top_ms,br,net";
     private static long L(Cursor c, int i) { return c.isNull(i) ? NA : c.getLong(i); }
     private static S s(Cursor c) {
         S s = new S(); s.id = c.getLong(0); s.wall = c.getLong(1); s.el = c.getLong(2); s.boot = c.getLong(3); s.mode = c.getInt(4); s.lvl = c.getDouble(5);
         s.volt = L(c, 6); s.temp = L(c, 7); s.cur = L(c, 8); s.chg = L(c, 9); s.status = c.getInt(10); s.plug = c.getInt(11); s.scr = c.getInt(12);
-        s.dt = L(c, 13); s.on = L(c, 14); s.top = c.isNull(15) ? null : c.getString(15); s.topMs = L(c, 16); return s;
+        s.dt = L(c, 13); s.on = L(c, 14); s.top = c.isNull(15) ? null : c.getString(15); s.topMs = L(c, 16); s.br = L(c, 17); s.net = L(c, 18); return s;
     }
     private static void put(ContentValues v, String k, long x) { if (x == NA) v.putNull(k); else v.put(k, x); }
 
@@ -56,7 +59,7 @@ final class Db extends SQLiteOpenHelper {
         v.put("wall", s.wall); v.put("el", s.el); v.put("boot", s.boot); v.put("mode", s.mode); v.put("lvl", s.lvl);
         put(v, "volt", s.volt); put(v, "temp", s.temp); put(v, "cur", s.cur); put(v, "chg", s.chg);
         v.put("status", s.status); v.put("plug", s.plug); v.put("scr", s.scr);
-        put(v, "dt", s.dt); put(v, "on_ms", s.on); if (s.top == null) v.putNull("top"); else v.put("top", s.top); put(v, "top_ms", s.topMs);
+        put(v, "dt", s.dt); put(v, "on_ms", s.on); if (s.top == null) v.putNull("top"); else v.put("top", s.top); put(v, "top_ms", s.topMs); put(v, "br", s.br); put(v, "net", s.net);
         s.id = getWritableDatabase().insert("s", null, v);
     }
     /** Newest first. */
@@ -69,7 +72,11 @@ final class Db extends SQLiteOpenHelper {
     /** Ascending; diag=false excludes high-rate diagnostic rows. */
     List<S> since(long wall, boolean diag) {
         List<S> out = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall>=?" + (diag ? "" : " AND mode<>2") + " ORDER BY wall,id", new String[]{"" + wall})) { while (c.moveToNext()) out.add(s(c)); }
+        java.util.HashMap<Long, S> byId = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall>=?" + (diag ? "" : " AND mode<>2") + " ORDER BY wall,id", new String[]{"" + wall})) { while (c.moveToNext()) { S x = s(c); out.add(x); byId.put(x.id, x); } }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT sid,pkg,ms FROM sa WHERE sid IN (SELECT id FROM s WHERE wall>=?)", new String[]{"" + wall})) {
+            while (c.moveToNext()) { S x = byId.get(c.getLong(0)); if (x != null) { if (x.apps == null) x.apps = new java.util.HashMap<>(); x.apps.put(c.getString(1), c.getLong(2)); } }
+        }
         return out;
     }
     List<S> between(long a, long b, int mode) {
@@ -77,10 +84,17 @@ final class Db extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall BETWEEN ? AND ? AND mode=? ORDER BY wall,id", new String[]{"" + a, "" + b, "" + mode})) { while (c.moveToNext()) out.add(s(c)); }
         return out;
     }
+    void saveApps(long sid, java.util.Map<String, Long> apps) {
+        if (apps == null || apps.isEmpty() || sid <= 0) return;
+        SQLiteDatabase d = getWritableDatabase(); d.beginTransaction();
+        try { for (java.util.Map.Entry<String, Long> e : apps.entrySet()) { ContentValues v = new ContentValues(); v.put("sid", sid); v.put("pkg", e.getKey()); v.put("ms", e.getValue()); d.insert("sa", null, v); } d.setTransactionSuccessful(); }
+        finally { d.endTransaction(); }
+    }
     long count() { try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM s", null)) { return c.moveToFirst() ? c.getLong(0) : 0; } }
     void purge(long now) {
         SQLiteDatabase d = getWritableDatabase();
         d.delete("s", "(mode=2 AND wall<?) OR wall<?", new String[]{"" + (now - 7 * 86400000L), "" + (now - 45 * 86400000L)});
+        d.execSQL("DELETE FROM sa WHERE sid NOT IN (SELECT id FROM s)");
         d.delete("ev", "t<?", new String[]{"" + (now - 120 * 86400000L)});
     }
 
@@ -131,6 +145,7 @@ final class Db extends SQLiteOpenHelper {
         return s;
     }
     void setImportant(String pkg, boolean on) {
+        Insights.rev++;
         ContentValues v = new ContentValues(); v.put("pkg", pkg); v.put("imp", on ? 1 : 0);
         getWritableDatabase().insertWithOnConflict("app", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
@@ -138,6 +153,7 @@ final class Db extends SQLiteOpenHelper {
     // ---------- recommendation decisions (dec: 1 = acted/opened settings, 2 = dismissed) ----------
     static final class Rec { long id, t; String k, pkg, title; int dec; double base; }
     void saveRec(String k, String pkg, String title, int dec, double base, long now) {
+        Insights.rev++;
         ContentValues v = new ContentValues(); v.put("k", k); v.put("pkg", pkg); v.put("title", title); v.put("t", now); v.put("dec", dec); v.put("base", base);
         getWritableDatabase().insert("rec", null, v);
     }

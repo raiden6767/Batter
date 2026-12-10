@@ -23,6 +23,24 @@ AS-IS and TO-BE are kept separate on purpose (PRD §4.6). "Verified" means a tes
 | 6 Optimisation policy & evaluation | Done (Level 1 + settings routes) | Evidence/confidence/risk on every recommendation, Android settings deep-links, decision log, before/after outcome with explicit "uncontrolled comparison" wording. No Level-2 programmatic changes (none exist for third-party apps). |
 | 7 Post-update adaptation | Done (basic) | Build fingerprint change → event, 3-day alert hold-back, pre/post standby comparison. |
 
+## v2.1 algorithm upgrades (all JVM-tested on synthetic data; none validated on a real phone)
+| Feature | Method |
+|---|---|
+| Robust drain rates | Huber IRLS replaces plain least squares, so mislabelled intervals cannot drag the fit |
+| Runtime range | 80 day-block bootstrap fits; range = 10th–90th percentile of simulated runtimes; confidence from relative width (previously a fixed heuristic) |
+| Per-app drain | All intervals fitted together with non-negative ridge regression (top 12 apps); bootstrap range; recommendation needs the *lower* bound above 1.1× typical. Schema v2 table `sa` stores top-5 foreground ms per interval |
+| Self-check | Rolling-origin backtest: predicts each ~3 h window from earlier data only; reports MAE, bias, skill vs a flat-rate guess |
+| Change detection | CUSUM on standby-run rates (sustained shifts, not single spikes) |
+| Plan ahead | Predicted level at your usual plug-in hour with range |
+| Health trend | Theil–Sen capacity trend (needs 6+ sessions over 21+ days) and equivalent full cycles |
+Known limits: the bootstrap is only ~87% calibrated vs the nominal 90% in the synthetic test; app attribution needs Usage access and about a week of use; trend and plan need charging history.
+
+## v2.2 research-grade upgrades (see RESEARCH.md; JVM-tested on synthetic data only)
+Model-driven Kalman/RTS level smoother with variance weights; weekday/weekend rhythm with shrinkage; brightness covariate (schema v3, manual brightness only); conformal-calibrated runtime range with held-out coverage; effective DC resistance + trend; first-order thermal model; information-driven sampling cadence; 30-day CSV export with full fidelity and an offline `ReplayTest`.
+
+## v2.3 additions (JVM-tested on synthetic data; see RESEARCH.md items 10–16)
+Self-experiments (randomised crossover + exact test, morning reminder), sensor audit with adaptive counter noise, OCV/voltage-window health index with fade outlook, false-alarm-budgeted alerts, Bayesian change-point probability, ageing-stress index, what-if sliders. The old CUSUM was removed.
+
 ## Not verified on device (be sceptical here)
 - UI layout and rendering on real screens (no emulator available in the build environment).
 - JobScheduler cadence on vivo/other OEM builds; app-standby-bucket throttling of jobs if the app is never opened (use Reliable mode if gaps appear).
