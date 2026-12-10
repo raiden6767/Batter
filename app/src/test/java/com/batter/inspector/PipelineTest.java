@@ -80,4 +80,22 @@ public class PipelineTest {
         ivs = Insights.intervals(h, Double.NaN, U);
         assertTrue(ivs.stream().allMatch(v -> v.dtH < 2));
     }
+
+    @Test public void reliableModeFiveMinuteSamplesStillAttributeApps() {
+        long now = now8am(); List<Db.S> h = new ArrayList<>(); long el = 1_000_000; double lvl = 90;
+        for (int i = 0; i < 12 * 6; i++) { // 6 h of screen-on video, a sample every 5 min
+            Db.S s = new Db.S(); s.wall = now - (12 * 6 - i) * 300000L; s.el = el; s.boot = 1; s.lvl = Math.round(lvl -= 1); s.scr = 1; s.plug = 0; s.status = 3;
+            s.dt = i == 0 ? Db.NA : 300000L; s.on = i == 0 ? Db.NA : 300000L; if (i > 0) { s.top = "com.example.video"; s.topMs = 300000L; }
+            h.add(s); el += 300000L;
+        }
+        assertTrue(Insights.intervals(h, Double.NaN, U).stream().anyMatch(v -> "com.example.video".equals(v.top)));
+    }
+
+    @Test public void spansHiddenByDiagnosticRowsAreSkippedNotGuessed() {
+        long now = now8am(); List<Db.S> h = history(now, false, true);
+        // delete-like effect: next ordinary sample after a (removed) diagnostic row has dt shorter than the elapsed gap
+        int mid = h.size() / 2; h.get(mid).dt = 60000L; // adjacency check b.dt == b.el - prev.el now fails
+        List<Insights.Iv> ivs = Insights.intervals(h, Double.NaN, U);
+        assertTrue(ivs.stream().noneMatch(v -> v.end == h.get(mid).wall));
+    }
 }
