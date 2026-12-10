@@ -1,12 +1,114 @@
 package com.batter.inspector;
-import android.app.*;import android.content.*;import android.os.*;import java.util.*;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+/**
+ * Foreground service used for exactly two things, both opt-in:
+ *  - "Reliable mode": event-driven (screen on/off, level change, plug) sampling. No timers, no polling.
+ *  - Diagnostic session: user-started, bounded, 20 s sampling that stops itself.
+ */
 public class MonitorService extends Service {
- String lastSummary=""; Handler h=new Handler(); android.content.SharedPreferences p; BatteryManager bm;
- public IBinder onBind(Intent i){return null;}
- public void onCreate(){super.onCreate();p=getSharedPreferences("monitor",0);bm=getSystemService(BatteryManager.class);NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("monitor","Battery monitoring",NotificationManager.IMPORTANCE_LOW));nm.createNotificationChannel(new NotificationChannel("alerts","Battery drain alerts",NotificationManager.IMPORTANCE_DEFAULT));}
- Notification notification(String s){PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);return new Notification.Builder(this,"monitor").setSmallIcon(android.R.drawable.ic_lock_idle_charging).setContentTitle("Battery Inspector • Live").setContentText(s).setStyle(new Notification.BigTextStyle().bigText(s)).setContentIntent(open).setOngoing(true).build();}
- public int onStartCommand(Intent i,int f,int id){startForeground(1,notification("Collecting battery data"));h.removeCallbacks(tick);tick.run();return START_STICKY;}
- Runnable tick=new Runnable(){public void run(){sample();h.postDelayed(this,getSystemService(PowerManager.class).isInteractive()?300000:900000);}};
- void sample(){Intent i=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));if(i==null)return;int l=i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100));boolean plugged=i.getIntExtra("plugged",0)!=0;boolean screen=getSystemService(PowerManager.class).isInteractive();long now=System.currentTimeMillis();long t=p.getLong("start",now);int initial=p.getInt("initial",l);if(!p.contains("start")||plugged||l>initial||now<t){t=now;initial=l;}double hours=(now-t)/3600000.0;double rate=hours>=0.25?(initial-l)/hours:0;String summary=l+"% | "+(plugged?"Charging":rate>0?String.format(Locale.US,"%.1f%%/h | %.1f h left",rate,l/rate):"Learning drain")+" | "+i.getIntExtra("temperature",0)/10.0+" °C";String history=p.getString("history","")+now+","+l+","+(screen?1:0)+","+(plugged?1:0)+";";String[] rows=history.split(";");if(rows.length>288)history=String.join(";",Arrays.copyOfRange(rows,rows.length-288,rows.length))+";";p.edit().putLong("start",t).putInt("initial",initial).putString("history",history).putString("summary",summary).apply();NotificationManager nm=getSystemService(NotificationManager.class);if(!summary.equals(lastSummary)){nm.notify(1,notification(summary));lastSummary=summary;}if(!plugged&&hours>=0.5&&rate>=15&&now-p.getLong("alert",0)>3600000){nm.notify(2,new Notification.Builder(this,"alerts").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("High battery drain").setContentText(String.format(Locale.US,"Observed drain %.1f%% per hour",rate)).build());p.edit().putLong("alert",now).apply();}}
- public void onDestroy(){h.removeCallbacks(tick);super.onDestroy();}
+    static final String CH = "monitor";
+    final Handler h = new Handler(Looper.getMainLooper());
+    BroadcastReceiver rx;
+    long diagEndWall, diagStartWall; int lastLevel = -1, lastPlug = -1; long lastEvent;
+    String lastText = "";
+
+    static void start(Context c, int diagMinutes) {
+        Intent i = new Intent(c, MonitorService.class).putExtra("diag", diagMinutes);
+        try { c.startForegroundService(i); } catch (Exception e) { P.add(c, "err", 1); } // Android 12+ may refuse from background; app-open/boot retry
+    }
+    static void stop(Context c) { c.stopService(new Intent(c, MonitorService.class)); }
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CH, "Monitoring", NotificationManager.IMPORTANCE_MIN));
+        int min = i == null ? 0 : i.getIntExtra("diag", 0);
+        if (min > 0) {
+            diagStartWall = System.currentTimeMillis(); diagEndWall = diagStartWall + min * 60000L;
+            P.put(this, "diagStart", diagStartWall); P.put(this, "diagEnd", diagEndWall);
+        } else if (diagEndWall == 0) { // restarted by the system: resume a session that was still running
+            diagStartWall = P.l(this, "diagStart", 0); diagEndWall = P.l(this, "diagEnd", 0);
+            if (diagEndWall < System.currentTimeMillis()) diagEndWall = 0;
+        }
+        // Always satisfy startForegroundService() first; only then decide whether there is anything to do.
+        Notification n = note();
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE); else startForeground(1, n);
+        if (diagEndWall == 0 && !P.b(this, "reliable", false)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY; }
+        if (rx == null) {
+            rx = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent in) { onEvent(in); }
+            };
+            IntentFilter f = new IntentFilter(Intent.ACTION_BATTERY_CHANGED); f.addAction(Intent.ACTION_SCREEN_ON); f.addAction(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED); else registerReceiver(rx, f);
+        }
+        h.removeCallbacks(tick);
+        if (diagEndWall > 0) h.post(tick);
+        return START_STICKY;
+    }
+
+    final Runnable tick = new Runnable() {
+        @Override public void run() {
+            Collector.IO.execute(() -> Collector.sample(MonitorService.this, Collector.DIAG));
+            if (System.currentTimeMillis() >= diagEndWall) { endDiag(); return; }
+            update();
+            h.postDelayed(this, 20000);
+        }
+    };
+
+    void endDiag() {
+        final long st = diagStartWall, dur = System.currentTimeMillis() - diagStartWall;
+        Collector.IO.execute(() -> Db.get(this).event("diag", st, dur, "Diagnostic session")); // after the last queued sample
+        diagEndWall = 0; P.put(this, "diagEnd", 0);
+        if (!P.b(this, "reliable", false)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); } else update();
+    }
+
+    void onEvent(Intent in) {
+        String a = in.getAction();
+        long now = System.currentTimeMillis();
+        if (Intent.ACTION_BATTERY_CHANGED.equals(a)) {
+            int l = in.getIntExtra("level", -1), p = in.getIntExtra("plugged", 0);
+            if (l == lastLevel && p == lastPlug) return;           // only whole-percent or plug changes are worth a row
+            boolean first = lastLevel < 0; lastLevel = l; lastPlug = p;
+            if (first || now - lastEvent < 60000) return;
+        } else if (now - lastEvent < 5000) return;                  // screen flaps
+        lastEvent = now;
+        Collector.IO.execute(() -> { Collector.sample(this, diagEndWall > 0 ? Collector.DIAG : Collector.EVENT); h.post(this::update); });
+    }
+
+    Notification note() {
+        String t; long now = System.currentTimeMillis();
+        if (diagEndWall > now) t = "Diagnostic session · " + Math.max(1, (diagEndWall - now) / 60000) + " min left";
+        else t = "Event-driven monitoring · no polling";
+        Db.S s = Db.get(this).last();
+        String text = s == null ? "Starting…" : Math.round(s.lvl) + "%" + (s.temp != Db.NA ? " · " + String.format(java.util.Locale.US, "%.1f °C", s.temp / 10.0) : "");
+        lastText = t + text;
+        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + t).setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
+    }
+    void update() {
+        String old = lastText; Notification n = note();
+        if (!lastText.equals(old)) getSystemService(NotificationManager.class).notify(1, n); // avoid redundant notification churn
+    }
+
+    @Override public void onDestroy() {
+        h.removeCallbacks(tick);
+        if (rx != null) { try { unregisterReceiver(rx); } catch (Exception ignored) { } rx = null; }
+        super.onDestroy();
+    }
 }

@@ -1,0 +1,83 @@
+package com.batter.inspector;
+
+import static org.junit.Assert.*;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.Random;
+import org.junit.Test;
+
+/** JVM test of the real analysis pipeline on 10 synthetic days: rates, rhythm-aware runtime, standby baseline, anomaly. */
+public class PipelineTest {
+    static final long SLOT = 30 * 60000L;
+
+    /** Day: evenings screen-on ~12 %/h, standby ~0.7 %/h, charged overnight. Last 9 h of night: standby 3 %/h if anomaly. */
+    static List<Db.S> history(long now, boolean anomaly, boolean usageEvents) {
+        Random rnd = new Random(7); List<Db.S> out = new ArrayList<>();
+        long t = now - 10 * 86400000L, el = 1_000_000; double lvl = 90;
+        while (t < now - 20 * 60000L) {
+            Calendar cal = Calendar.getInstance(); cal.setTimeInMillis(t); int hr = cal.get(Calendar.HOUR_OF_DAY);
+            boolean night = hr >= 22 || hr < 7, evening = hr >= 18 && hr < 22, plugged = hr >= 22 || hr < 2; // charger 22:00-02:00, then 5 h of standby
+            boolean bad = anomaly && t > now - 9 * 3600000L && night && !plugged;
+            boolean on = !night && (evening || rnd.nextInt(4) == 0);
+            double rate = plugged ? -25 : on ? 12 + rnd.nextGaussian() : (bad ? 3.0 : 0.7) + 0.1 * rnd.nextGaussian();
+            lvl = Math.max(5, Math.min(100, lvl - rate * 0.5));
+            Db.S s = new Db.S(); s.wall = t; s.el = el; s.boot = 1; s.mode = 0; s.lvl = Math.round(lvl); s.volt = 3900; s.temp = 300; s.cur = -300000; s.chg = Math.round(lvl * 50000);
+            s.status = plugged ? 2 : 3; s.plug = plugged ? 1 : 0; s.scr = on ? 1 : 0; s.dt = out.isEmpty() ? Db.NA : SLOT;
+            if (usageEvents) { s.on = on ? SLOT : 0; if (on && evening) { s.top = "com.example.video"; s.topMs = SLOT; } }
+            out.add(s); t += SLOT; el += SLOT;
+        }
+        return out;
+    }
+
+    /** Today 08:00 local, so "the last 9 hours" is always the night regardless of when the test runs. */
+    static long now8am() { Calendar c = Calendar.getInstance(); c.set(Calendar.HOUR_OF_DAY, 8); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0); return c.getTimeInMillis(); }
+
+    static final Units U = new Units(1000, 1, 1000);
+
+    @Test public void ratesRuntimeAndNoFalseAlarm() {
+        long now = now8am();
+        Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        assertEquals("screen-on %/h", 12, r.fit.on, 2.5);
+        assertEquals("screen-off %/h", 0.7, r.fit.off, 0.4);
+        Insights.Eta e = r.eta(60);
+        assertNotNull(e); assertTrue(e.lo < e.h && e.h < e.hi); assertEquals("high", e.conf);
+        assertTrue("healthy history must not flag an anomaly: " + r.anom.state, !r.anom.flag);
+        assertTrue(r.runs.size() >= 8);
+    }
+
+    @Test public void worksWithoutUsageAccessUsingScreenEndpoints() {
+        long now = now8am();
+        Insights.Report r = Insights.analyze(now, history(now, false, false), U, 0);
+        assertFalse(Double.isNaN(r.fit.on)); assertFalse(Double.isNaN(r.fit.off));
+        assertTrue(r.fit.on > 4 * r.fit.off);
+        assertTrue("no usage events -> no app attribution", r.ivs.stream().allMatch(v -> v.top == null));
+    }
+
+    @Test public void flagsStandbyAnomalyAndHoldsBackAfterSystemUpdate() {
+        long now = now8am();
+        Insights.Report r = Insights.analyze(now, history(now, true, true), U, 0);
+        assertTrue(r.anom.state, r.anom.flag); assertTrue(r.anom.z > 3.5); assertTrue(r.anom.run.rate > 1.5 * r.anom.med);
+        Insights.Report upd = Insights.analyze(now, history(now, true, true), U, now - 86400000L);
+        assertFalse("post-update window suppresses alerts", upd.anom.flag); assertNotNull(upd.postUpdate);
+    }
+
+    @Test public void attributesDominantAppOnlyAsAssociation() {
+        long now = now8am();
+        Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        assertEquals(1, r.ivs.stream().map(v -> v.top).filter(java.util.Objects::nonNull).distinct().count());
+    }
+
+    @Test public void gapsAndRebootsAreNeverBridged() {
+        long now = now8am(); List<Db.S> h = history(now, false, true);
+        int mid = h.size() / 2; for (int i = mid; i < h.size(); i++) { h.get(i).boot = 2; }
+        h.get(mid).dt = Db.NA;
+        List<Insights.Iv> ivs = Insights.intervals(h, Double.NaN, U);
+        assertTrue(ivs.stream().noneMatch(v -> v.s0 < h.get(mid).wall && v.end >= h.get(mid).wall));
+        for (int i = mid + 20; i < mid + 40; i++) { h.get(i).el += 6 * 3600000L; }
+        for (int i = mid + 40; i < h.size(); i++) { h.get(i).el += 6 * 3600000L; }
+        ivs = Insights.intervals(h, Double.NaN, U);
+        assertTrue(ivs.stream().allMatch(v -> v.dtH < 2));
+    }
+}
