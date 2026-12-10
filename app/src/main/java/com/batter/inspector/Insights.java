@@ -58,16 +58,17 @@ final class Insights {
 
     static List<Iv> intervals(List<Db.S> ss, double cap, Units u) {
         List<Iv> out = new ArrayList<>();
-        Db.S an = null, prev = null; double accOn = 0; boolean onOk = true, plug = false; HashMap<String, Long> top = new HashMap<>();
+        Db.S an = null, prev = null; double accOn = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>();
         for (Db.S b : ss) {
-            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; prev = b; accOn = 0; onOk = true; plug = b.plug != 0; top.clear(); continue; }
+            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; prev = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); continue; }
             boolean adj = b.dt != Db.NA && b.dt == b.el - prev.el;
+            if (!adj) ctx = false; // a (removed) diagnostic row sat in between: its screen context is unknown, so don't guess it
             if (b.on != Db.NA && adj) accOn += b.on; else onOk = false;
             if (adj && b.top != null && b.topMs != Db.NA) top.merge(b.top, b.topMs, Long::sum);
             plug |= b.plug != 0; prev = b;
             long span = b.el - an.el;
-            if (span < 180000) continue;
-            if (!plug && span <= 110 * 60000L) {
+            if (span < 10 * 60000L) continue; // long enough to carry attribution evidence (8 min) even at Reliable-mode cadence
+            if (!plug && ctx && span <= 110 * 60000L) {
                 double dtH = span / 3.6e6, drop = fine(an, cap, u) - fine(b, cap, u);
                 if (drop >= 0 && drop / dtH <= 80) {
                     Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.dtH = dtH; v.drop = drop;
@@ -78,7 +79,7 @@ final class Insights {
                     out.add(v);
                 }
             }
-            an = b; accOn = 0; onOk = true; plug = b.plug != 0; top.clear();
+            an = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear();
         }
         return out;
     }

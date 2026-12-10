@@ -48,6 +48,9 @@ final class Usage {
             UsageEvents.Event e = new UsageEvents.Event();
             boolean scr = scrAtStart, saw = false; long scrT = from, on = 0;
             HashMap<String, Long> start = new HashMap<>(), tot = new HashMap<>();
+            // An app that stayed in front across the whole previous window emits no events now: carry it over.
+            String seed = P.s(c, "fg");
+            if (scrAtStart && !seed.isEmpty() && P.l(c, "fgT", 0) == from) start.put(seed, from);
             while (ev.hasNextEvent()) {
                 ev.getNextEvent(e);
                 int t = e.getEventType(); long ts = e.getTimeStamp(); String p = e.getPackageName();
@@ -61,6 +64,9 @@ final class Usage {
                 if (scr) on += to - scrT;
                 r.on = Math.min(on, to - from);
             } else if (Build.VERSION.SDK_INT >= 28) r.on = to - from; // screen on at start and no toggle seen
+            String fg = ""; long fgS = -1;
+            if (scr) for (Map.Entry<String, Long> x : start.entrySet()) if (x.getValue() > fgS && !ignored(c, x.getKey())) { fg = x.getKey(); fgS = x.getValue(); }
+            P.put(c, "fg", fg); P.put(c, "fgT", to);
             if (scr || !start.isEmpty()) close(start, tot, to);
             for (Map.Entry<String, Long> x : tot.entrySet())
                 if (!ignored(c, x.getKey()) && (r.top == null || x.getValue() > r.topMs)) { r.top = x.getKey(); r.topMs = x.getValue(); }
