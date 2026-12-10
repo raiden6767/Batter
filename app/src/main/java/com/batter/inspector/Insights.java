@@ -23,6 +23,8 @@ final class Insights {
     static final class Audit { double ctrNoise = Double.NaN; int ctrN; double curRatio = Double.NaN; int curSessions; }
     static final class Ocv { double[] v = new double[51]; int[] n = new int[51]; int bins; double at(double lvl) { return v[(int) Math.max(0, Math.min(50, Math.round(lvl / 2)))]; } }
     static final class Health { double indexPct = Double.NaN; int n; double[] rulDays; boolean vsRated; double v1, v2; }
+    static final class Explain { double hours, obs, base, screen, bright, onOther, off; }
+    static final class Suff { double need, d90, horizonH; int hour; boolean calibrated, impossible; }
     static final class Wear { double perDay, shareHighSoc, shareHeat; double days; }
     static final class Res { double mOhm, iqr, trend30 = Double.NaN; int n, days; }
     static final class Plan { int hour; double hours, mid, lo, hi; }
@@ -44,13 +46,14 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
-            if (Double.isNaN(fit.on) || Double.isNaN(fit.off) || hours < learnNeed) return null;
+            if (Double.isNaN(fit.on) || Double.isNaN(fit.off)) return null;
             Calendar c = Calendar.getInstance(); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
             Eta e = new Eta(); e.h = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1);
+            if (hours < learnNeed) { e.basis = "typical"; e.conf = "low"; e.lo = Math.min(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1.4)); e.hi = Math.max(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 0.7)); return e; }
             e.basis = "bootstrap"; boolean conf = back != null && !Double.isNaN(back.qHi) && back.nT >= 10;
             if (conf) { // split-conformal band on hours-to-empty, calibrated on this phone's own past time-to-drain forecasts (signed, so skew is kept)
                 e.basis = "conformal"; e.lo = e.h * (1 + Math.max(back.qLo, -0.6)); e.hi = e.h * (1 + Math.min(back.qHi, 1.5));
@@ -177,20 +180,11 @@ final class Insights {
         double[] au = new double[2];
         if (!Double.isNaN(f0.on) && !Double.isNaN(f0.off)) { r.ivs = intervals(ss, capGuess, u, f0, brMax, au); r.audit = new Audit(); r.audit.ctrNoise = au[0]; r.audit.ctrN = (int) au[1]; } // pass 2: model-driven smoothed levels + variance weights
 
-        // ----- rates by context (last 14 days) -----
-        List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>(), wl = new ArrayList<>();
-        double totOn = 0, tot = 0, wsum = 0; int nw = 0; List<Iv> win = new ArrayList<>();
-        for (Iv v : r.ivs) {
-            if (v.end < now - 14 * DAY) continue;
-            d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); wl.add(v.w); wsum += v.w; nw++; win.add(v);
-            totOn += v.on * v.dtH; tot += v.dtH;
-        }
-        for (int i = 0; i < wl.size(); i++) wl.set(i, wl.get(i) * nw / wsum); // mean weight 1
-        r.fit = Analytics.fit(arr(d), arr(on), arr(off), arr(wl)); r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot);
-        int[] blk = dayBlocks(win); r.daysOfData = blk.length == 0 ? 0 : Arrays.stream(blk).max().getAsInt() + 1;
-        r.boot = Analytics.bootstrap(arr(d), arr(on), arr(off), arr(wl), blk, 80, 7);
-        r.fallbackOn = tot > 0 ? totOn / tot : 0.2;
-        double[][] pr = profiles(win, r.fallbackOn); r.fw = new double[][]{pr[0], pr[1]}; r.f24 = pr[2];
+        // ----- rates by context: exponentially forgetting model over the last 45 days -----
+        Model md = modelAt(r.ivs, now); r.fit = shrink(md.fit, Double.isNaN(capGuess) ? 4500 : capGuess, r);  r.fallbackOn = md.fb; r.fw = md.fw; r.f24 = md.f24;
+        double tot = 0; for (Iv v : r.ivs) if (v.end >= now - 14 * DAY) tot += v.dtH;
+        r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot); r.daysOfData = md.blk.length == 0 ? 0 : Arrays.stream(md.blk).max().getAsInt() + 1;
+        r.boot = Analytics.bootstrap(md.d, md.on, md.off, md.w, md.blk, 80, 7);
         for (Iv v : r.ivs) if (v.on >= 0.5 && v.dtH * v.on > 0.05) v.rateOn = Math.max(0, (v.drop - (Double.isNaN(r.fit.off) ? 0 : r.fit.off) * v.dtH * (1 - v.on)) / (v.dtH * v.on));
         r.bright = bright(r.ivs, now);
 
@@ -224,6 +218,29 @@ final class Insights {
         return r;
     }
 
+    static final double HALF_LIFE_DAYS = 10;
+    /** Everything the forecast needs, learned from intervals ending at or before t0 with exponential forgetting (half-life 10 days): the model tracks drift (OS updates, new habits) instead of averaging over a fixed window. */
+    static final class Model { Analytics.Fit fit = new Analytics.Fit(); double[][] fw = new double[2][24]; double[] f24 = new double[24]; double fb = 0.2, hours; double[] d, on, off, w; int[] blk; List<Iv> used = new ArrayList<>(); }
+    static Model modelAt(List<Iv> ivs, long t0) {
+        Model m = new Model(); double tOn = 0, wsum = 0;
+        for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 45 * DAY) { m.used.add(v); m.hours += v.dtH; tOn += v.on * v.dtH; wsum += v.w; }
+        int n = m.used.size(); m.d = new double[n]; m.on = new double[n]; m.off = new double[n]; m.w = new double[n];
+        for (int i = 0; i < n; i++) { Iv v = m.used.get(i); m.d[i] = v.drop; m.on[i] = v.dtH * v.on; m.off[i] = v.dtH * (1 - v.on); m.w[i] = v.w * n / Math.max(wsum, 1e-9) * Math.pow(0.5, (t0 - v.end) / (HALF_LIFE_DAYS * DAY)); }
+        m.fit = Analytics.fit(m.d, m.on, m.off, m.w); m.fb = m.hours > 0 ? tOn / m.hours : 0.2; m.blk = dayBlocks(m.used);
+        double[][] pr = profiles(m.used, m.fb, t0); m.fw = new double[][]{pr[0], pr[1]}; m.f24 = pr[2]; return m;
+    }
+
+    /**
+     * Cold start: Bayesian shrinkage toward a typical phone scaled to this battery (about 650 mA screen-on, 25 mA standby) with prior weight of 3 hours per context,
+     * so day one has an estimate and the prior fades as real hours accumulate (<10% after ~30 h).
+     */
+    static Analytics.Fit shrink(Analytics.Fit f, double capMah, Report r) {
+        final double K = 3, pOn = 650 / capMah * 100, pOff = 25 / capMah * 100; Analytics.Fit o = new Analytics.Fit(); o.n = f.n; o.hOn = f.hOn; o.hOff = f.hOff;
+        double hOn = Double.isNaN(f.on) ? 0 : f.hOn, hOff = Double.isNaN(f.off) ? 0 : f.hOff;
+        o.on = (K * pOn + hOn * (Double.isNaN(f.on) ? 0 : f.on)) / (K + hOn); o.off = (K * pOff + hOff * (Double.isNaN(f.off) ? 0 : f.off)) / (K + hOff);
+        r.priorShare = Math.max(K / (K + hOn), K / (K + hOff)); r.usingPrior = r.priorShare > 0.25; return o;
+    }
+
     private static Analytics.Fit fitOf(List<Iv> ivs, long now, boolean weighted) {
         List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>();
         for (Iv v : ivs) if (v.end >= now - 14 * DAY) { d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); }
@@ -240,9 +257,10 @@ final class Insights {
      * Screen-on fraction by hour of day for weekdays [0], weekends [1] and pooled [2]. Empirical-Bayes shrinkage: a weekday/weekend hour
      * is pooled-profile plus K = 2 pseudo-hours, so sparse cells borrow from the pooled value instead of trusting a few observations.
      */
-    static double[][] profiles(List<Iv> ivs, double fallback) {
+    static double[][] profiles(List<Iv> ivs, double fallback) { return profiles(ivs, fallback, 0); }
+    static double[][] profiles(List<Iv> ivs, double fallback, long t0) {
         double[][] on = new double[3][24], t = new double[3][24];
-        for (Iv v : ivs) for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH; t[k][v.hour] += v.dtH; }
+        for (Iv v : ivs) { double dc = t0 == 0 ? 1 : Math.pow(0.5, Math.max(0, t0 - v.end) / (HALF_LIFE_DAYS * DAY)); for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH * dc; t[k][v.hour] += v.dtH * dc; } }
         double[][] f = new double[3][24];
         for (int h = 0; h < 24; h++) {
             f[2][h] = t[2][h] >= 1 ? on[2][h] / t[2][h] : Double.NaN;
@@ -262,15 +280,11 @@ final class Insights {
         while (i < ivs.size()) {
             int j = i; double h = 0, act = 0; while (j < ivs.size() && h < H && (j == i || ivs.get(j).s0 == ivs.get(j - 1).end)) { h += ivs.get(j).dtH; act += ivs.get(j).rawDrop; j++; }
             if (h >= 0.8 * H) {
-                long t0 = ivs.get(i).s0; List<Iv> pri = new ArrayList<>(); double pd = 0, tT = 0, tOn = 0;
-                for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 14 * DAY) { pri.add(v); pd += v.drop; tT += v.dtH; tOn += v.on * v.dtH; }
+                long t0 = ivs.get(i).s0; Model mm = modelAt(ivs, t0); double pd = 0, tT = mm.hours; for (Iv v : mm.used) pd += v.drop;
                 if (tT >= 12) {
-                    double[] d = new double[pri.size()], on = new double[d.length], off = new double[d.length], w = new double[d.length]; double ws = 0;
-                    for (int k = 0; k < d.length; k++) { Iv v = pri.get(k); d[k] = v.drop; on[k] = v.dtH * v.on; off[k] = v.dtH * (1 - v.on); w[k] = v.w; ws += v.w; }
-                    for (int k = 0; k < d.length; k++) w[k] *= d.length / ws;
-                    Analytics.Fit f = Analytics.fit(d, on, off, w);
+                    Analytics.Fit f = mm.fit;
                     if (!Double.isNaN(f.on) && !Double.isNaN(f.off)) {
-                        double[][] pr = profiles(pri, tOn / tT); double[] p = new double[4];
+                        double[][] pr = {mm.fw[0], mm.fw[1], mm.f24}; double tOn = mm.fb * tT; double[] p = new double[4];
                         p[0] = pd / tT * h;
                         for (int k = i; k < j; k++) {
                             Iv v = ivs.get(k); double fg = tOn / tT, fh = Double.isNaN(pr[2][v.hour]) ? fg : pr[2][v.hour], fw = Double.isNaN(pr[v.wk][v.hour]) ? fg : pr[v.wk][v.hour];
@@ -304,14 +318,8 @@ final class Insights {
                 Iv v = ivs.get(j); if (cum + v.rawDrop >= D) { act = hrs + v.dtH * (D - cum) / Math.max(v.rawDrop, 1e-9); break; } cum += v.rawDrop; hrs += v.dtH;
             }
             if (Double.isNaN(act)) continue;
-            List<Iv> pri = new ArrayList<>(); double tT = 0, tOn = 0;
-            for (Iv v : ivs) if (v.end <= o.s0 && v.end > o.s0 - 14 * DAY) { pri.add(v); tT += v.dtH; tOn += v.on * v.dtH; }
-            if (tT < 12) continue;
-            double[] d = new double[pri.size()], on = new double[d.length], off = new double[d.length], w = new double[d.length]; double ws = 0;
-            for (int k = 0; k < d.length; k++) { Iv v = pri.get(k); d[k] = v.drop; on[k] = v.dtH * v.on; off[k] = v.dtH * (1 - v.on); w[k] = v.w; ws += v.w; }
-            for (int k = 0; k < d.length; k++) w[k] *= d.length / ws;
-            Analytics.Fit f = Analytics.fit(d, on, off, w); if (Double.isNaN(f.on) || Double.isNaN(f.off)) continue;
-            double[][] pr = profiles(pri, tOn / tT); Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0);
+            Model mm = modelAt(ivs, o.s0); if (mm.hours < 12) continue; Analytics.Fit f = mm.fit; if (Double.isNaN(f.on) || Double.isNaN(f.off)) continue;
+            Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0); double tOn = mm.fb * mm.hours, tT = mm.hours; double[][] pr = {mm.fw[0], mm.fw[1], mm.f24};
             double pred = Analytics.runtime(D, f.on, f.off, new double[][]{pr[0], pr[1]}, tOn / tT, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
             errs.add((act - pred) / pred); lastOrigin = o.s0;
         }
@@ -378,6 +386,21 @@ final class Insights {
         }
         out.sort((a, b) -> Double.compare(b.rate, a.rate));
         return out;
+    }
+
+    private static Report cache; private static String cacheKey = ""; static volatile int rev;
+    /** Cached, fail-soft analysis: recomputed only when something it depends on changed; if it throws, the last good report (or an empty one) is returned and the error is counted instead of crashing the app. */
+    static synchronized Report get(Context ctx) {
+        Db.S l = Db.get(ctx).last();
+        String key = (l == null ? 0 : l.id) + "|" + rev + "|" + P.s(ctx, "xp") + "|" + P.l(ctx, "rated", 0) + "|" + Trial.today();
+        if (cache != null && key.equals(cacheKey)) return cache;
+        try { Report r = build(ctx); cache = r; cacheKey = key; return r; }
+        catch (Throwable t) {
+            P.add(ctx, "errN", 1); StackTraceElement[] st = t.getStackTrace(); String where = st.length > 0 ? st[0].getFileName() + ":" + st[0].getLineNumber() : "?";
+            String msg = t.getClass().getSimpleName() + " at " + where; P.put(ctx, "errLast", msg);
+            try { Db.get(ctx).event("error", System.currentTimeMillis(), 0, msg); } catch (Throwable ignored) { }
+            if (cache != null) return cache; Report e = new Report(); e.now = System.currentTimeMillis(); e.last = l; return e;
+        }
     }
 
     static Report build(Context ctx) {
@@ -588,6 +611,51 @@ final class Insights {
         return new double[]{base, t, Math.min(a, b), Math.max(a, b)};
     }
 
+    /** Oaxaca-Blinder style decomposition of the last 24 h against "a typical day at the same hours" with your fitted rates: screen time, brightness, heavier use while on, standby. Parts sum exactly to (observed - baseline). */
+    static Explain explain(Report r) {
+        long from = r.now - DAY; Explain x = new Explain(); double onH = 0, brSum = 0, brH = 0, offPart = 0, expB = 0;
+        if (Double.isNaN(r.fit.on) || Double.isNaN(r.fit.off)) return null;
+        for (Iv v : r.ivs) if (v.end >= from) {
+            double fb = Double.isNaN(r.f24[v.hour]) ? r.fallbackOn : r.f24[v.hour];
+            x.hours += v.dtH; x.obs += v.drop; expB += v.dtH * (v.on * r.fit.on + (1 - v.on) * r.fit.off); x.base += v.dtH * (fb * r.fit.on + (1 - fb) * r.fit.off);
+            onH += v.on * v.dtH; if (v.on < 0.1) offPart += v.drop - v.dtH * r.fit.off; if (!Double.isNaN(v.br)) { brSum += v.br * v.dtH * v.on; brH += v.dtH * v.on; }
+        }
+        if (x.hours < 4) return null;
+        x.screen = expB - x.base; double rate = x.obs - expB; x.off = offPart; double onPart = rate - offPart;
+        if (r.bright != null && r.bright.ok && brH > 0.5) { double bp = r.bright.lo * (brSum / brH - r.bright.med) * onH; x.bright = Math.signum(bp) == Math.signum(onPart) ? Math.signum(bp) * Math.min(Math.abs(bp), Math.abs(onPart)) : 0; }
+        x.onOther = onPart - x.bright; return x;
+    }
+
+    /** Lowest unplug level that still covers the time to your usual plug-in hour with ~90% confidence (conformal drain margin), plus a 15% reserve. */
+    static Suff sufficiency(Report r) {
+        Habits h = r.habits;
+        if (h.hour < 0 || h.n < 3 || h.hourShare < 0.35 * h.n || Double.isNaN(r.fit.on) || Double.isNaN(r.fit.off) || r.hours < r.learnNeed) return null;
+        Calendar c = Calendar.getInstance(); double nowH = c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) / 60.0; double dh = h.hour - nowH; if (dh <= 1) dh += 24;
+        Suff s = new Suff(); s.hour = h.hour; s.horizonH = dh;
+        double dHat = 100 - Analytics.levelAfter(100, r.fit.on, r.fit.off, r.fw, r.fallbackOn, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), dh, 1);
+        s.calibrated = r.back != null && !Double.isNaN(r.back.qLo) && r.back.nT >= 10;
+        s.d90 = dHat * (s.calibrated ? 1 / Math.max(0.4, 1 + r.back.qLo) : 1.3); s.need = Math.min(100, Math.ceil(15 + s.d90)); s.impossible = 15 + s.d90 > 100; return s;
+    }
+
+    /** Predicted battery temperature after `minutes` of charging at `watts`, from the fitted first-order model. */
+    static double chargeHeat(Analytics.Thermal t, double watts, double startC, double minutes) {
+        if (t == null || Double.isNaN(t.tau) || !t.hasGain || Double.isNaN(watts)) return Double.NaN;
+        double eq = t.ambient + t.gain * watts; return eq + (startC - eq) * Math.exp(-minutes / t.tau);
+    }
+
+    /** One notification per charge session when the level first reaches the sufficiency level. */
+    static void maybeSufficiency(Context ctx, Db.S s) {
+        if (!P.b(ctx, "suff", true) || s == null || s.plug == 0 || s.lvl < 60) return;
+        Db.Sess ss = Db.get(ctx).lastSess(); if (ss == null || ss.type != 1 || P.l(ctx, "suffSess", 0) == ss.t0) return;
+        Report r = get(ctx); Suff f = sufficiency(r); if (f == null || f.impossible || s.lvl < f.need) return;
+        P.put(ctx, "suffSess", ss.t0);
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class); nm.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));
+        String txt = String.format(Locale.US, "%.0f%% covers your usual stretch until %02d:00 with about 90%% confidence%s. Staying plugged in longer only adds time at high charge.", s.lvl, f.hour, f.calibrated ? "" : " (provisional)");
+        Intent i = new Intent(ctx, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        nm.notify(4, new Notification.Builder(ctx, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("You can unplug now").setContentText(txt).setStyle(new Notification.BigTextStyle().bigText(txt)).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(ctx, 4, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+    }
+
     static Anom anomaly(List<Run> runs, long now, boolean suppressed) {
         Anom a = new Anom(); if (runs.isEmpty()) { a.state = "No screen-off runs yet"; return a; }
         Run c = runs.get(runs.size() - 1);
@@ -708,7 +776,7 @@ final class Insights {
         long now = System.currentTimeMillis();
         if (now - P.l(ctx, "alertChk", 0) < 3 * H) return;
         P.put(ctx, "alertChk", now);
-        Report r = build(ctx);
+        Report r = get(ctx);
         if (r.anom == null || !r.anom.flag || now - P.l(ctx, "alertT", 0) < 12 * H) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));

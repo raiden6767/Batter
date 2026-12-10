@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         });
     }
     /** Builds the full analysis off the UI thread. */
-    void report(Consumer<Insights.Report> done) { bg(() -> Insights.build(this), r -> { rep = r; done.accept(r); }); }
+    void report(Consumer<Insights.Report> done) { bg(() -> Insights.get(this), r -> { rep = r; done.accept(r); }); }
 
     LinearLayout card(String t) { return Ui.card(this, content, t); }
     TextView line(LinearLayout c, CharSequence s, int col) { return Ui.line(this, c, s, 14, col, false, 6); }
@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
         content.addView(chips);
         final LinearLayout ph = card("Loading"); line(ph, "Reading your history…", Ui.DIM);
         final int hrsSel = histHours;
-        bg(() -> { Insights.Report r = Insights.build(this); return new Object[]{r, Db.get(this).since(System.currentTimeMillis() - hrsSel * 3600000L, false)}; }, o -> {
+        bg(() -> { Insights.Report r = Insights.get(this); return new Object[]{r, Db.get(this).since(System.currentTimeMillis() - hrsSel * 3600000L, false)}; }, o -> {
             content.removeView(ph); fillHistory((Insights.Report) o[0], (List<Db.S>) o[1], hrsSel);
         });
     }
@@ -359,7 +359,7 @@ public class MainActivity extends Activity {
         line(c, "Usage time is not battery use. The per-app rate comes from fitting every interval together, so time with several apps is split between them. It is a statistical estimate, not a measurement or proof of cause. Star an app to mark it important, so Batter never suggests restricting it.", Ui.DIM);
         if (!Usage.has(this)) { line(c, "Usage access is off.", Ui.WARN); Ui.btnIn(this, c, "Grant usage access", () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS, null)); return; }
         final LinearLayout list = card("Last 24 hours"); line(list, "Loading…", Ui.DIM);
-        bg(() -> new Object[]{Usage.top24h(this, 25), Db.get(this).important(), Insights.build(this)}, o -> {
+        bg(() -> new Object[]{Usage.top24h(this, 25), Db.get(this).important(), Insights.get(this)}, o -> {
             list.removeAllViews(); list.addView(Ui.tv(this, "LAST 24 HOURS", 11, Ui.DIM, true));
             List<Object[]> l = (List<Object[]>) o[0]; Set<String> imp = (Set<String>) o[1]; Insights.Report r = (Insights.Report) o[2]; rep = r;
             if (l.isEmpty()) line(list, "No app usage recorded yet.", Ui.DIM);
@@ -432,7 +432,7 @@ public class MainActivity extends Activity {
         diagCard();
         c = card("Recent events"); SimpleDateFormat sf = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
         List<Db.Ev> ev = Db.get(this).events(System.currentTimeMillis() - 14 * 86400000L, null, 10);
-        if (ev.isEmpty()) small(c, "None."); for (Db.Ev e : ev) small(c, sf.format(new Date(e.t)) + " · " + (e.type.equals("gap") ? "Gap · " : e.type.equals("os") ? "Update · " : e.type.equals("alert") ? "Alert · " : "Diagnostic · ") + (e.type.equals("diag") ? Ui.dur(e.dur / 3.6e6) : e.info));
+        if (ev.isEmpty()) small(c, "None."); for (Db.Ev e : ev) small(c, sf.format(new Date(e.t)) + " · " + (e.type.equals("gap") ? "Gap · " : e.type.equals("os") ? "Update · " : e.type.equals("alert") ? "Alert · " : e.type.equals("error") ? "Error · " : "Diagnostic · ") + (e.type.equals("diag") ? Ui.dur(e.dur / 3.6e6) : e.info));
         c = card("How much to trust a number");
         small(c, "1 Measured: read directly from the phone.\n2 Derived: calculated from valid measurements.\n3 Associated: statistical link, not proof of cause.\n4 Heuristic: rule-of-thumb inference.\n5 Unknown: shown as “n/a”, never replaced by zero.");
     }
@@ -530,6 +530,8 @@ public class MainActivity extends Activity {
         c = card("Your data");
         line(c, "Everything stays on this phone. Batter has no internet permission, no accounts and no analytics. Raw samples are kept 45 days (diagnostics 7 days); sessions and your choices are kept until you reset.", Ui.TXT);
         Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
+        if (P.l(this, "errN", 0) > 0) line(c, "Internal errors caught: " + P.l(this, "errN", 0) + " (last: " + P.s(this, "errLast") + "). Batter kept working using the last good analysis.", Ui.WARN);
+        Ui.btnIn(this, c, "Restore from a Batter CSV export…", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 77));
         Ui.btnIn(this, c, "Reset all Batter data…", () -> new AlertDialog.Builder(this).setTitle("Reset everything?").setMessage("Deletes all samples, sessions, learned profiles, decisions and settings, and restarts learning from zero.")
                 .setPositiveButton("Reset", (d, w) -> Collector.IO.execute(() -> {
                     MonitorService.stop(this); Db.reset(this); P.sp(this).edit().clear().apply(); P.put(this, "since", System.currentTimeMillis());
@@ -555,16 +557,23 @@ public class MainActivity extends Activity {
         small(c, "Measured directly: CPU time per sample, runs and storage. Not measurable by an ordinary app: Batter's exact energy use. Android's own battery usage screen shows its estimate for Batter, and you can compare modes there.");
     }
 
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data); if (req != 77 || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri u = data.getData();
+        bg(() -> { try (java.io.InputStream in = getContentResolver().openInputStream(u)) { String csv = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8); CsvIO.Parsed p = CsvIO.parse(csv); int n = Collector.restore(this, p); return n < 0 ? "Not restored: Batter already has data (or the file has no usable rows)." : "Restored " + n + " samples" + (p.skipped > 0 ? " (" + p.skipped + " lines skipped; older exports lack raw columns)" : "") + "."; } catch (Exception e) { return "Could not read that file."; } },
+           msg -> { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); select(tab, true); });
+    }
+
     void export() {
         bg(() -> {
-            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode,elapsed_ms,boot,dt_ms,on_ms,top,top_ms,brightness\n");
+            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode,elapsed_ms,boot,dt_ms,on_ms,top,top_ms,brightness,cur_raw,chg_raw\n");
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) {
                 double mA = u.mA(s.cur), mAh = u.mAh(s.chg);
                 sb.append(f.format(new Date(s.wall))).append(',').append(String.format(Locale.US, "%.1f", s.lvl)).append(',').append(s.temp == Db.NA ? "" : String.format(Locale.US, "%.1f", s.temp / 10.0)).append(',')
                   .append(s.volt == Db.NA ? "" : String.format(Locale.US, "%.3f", s.volt / 1000.0)).append(',').append(Double.isNaN(mA) ? "" : String.format(Locale.US, "%.0f", mA)).append(',').append(Double.isNaN(mAh) ? "" : String.format(Locale.US, "%.0f", mAh))
                   .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append(',').append(s.el).append(',').append(s.boot).append(',').append(s.dt == Db.NA ? "" : s.dt).append(',').append(s.on == Db.NA ? "" : s.on)
-                  .append(',').append(s.top == null ? "" : s.top).append(',').append(s.topMs == Db.NA ? "" : s.topMs).append(',').append(s.br == Db.NA ? "" : s.br).append('\n');
+                  .append(',').append(s.top == null ? "" : s.top).append(',').append(s.topMs == Db.NA ? "" : s.topMs).append(',').append(s.br == Db.NA ? "" : s.br).append(',').append(s.cur == Db.NA ? "" : s.cur).append(',').append(s.chg == Db.NA ? "" : s.chg).append('\n');
             }
             return sb.toString();
         }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter export").putExtra(Intent.EXTRA_TEXT, csv), "Export")));

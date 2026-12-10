@@ -77,6 +77,7 @@ final class Collector {
         if (mode == PASSIVE || mode == EVENT) {
             if (wall - P.l(ctx, "purge", 0) > 86400000L) { db.purge(wall); P.put(ctx, "purge", wall); }
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
+            try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);
@@ -84,6 +85,14 @@ final class Collector {
     }
 
     /** Maintain charging/discharging sessions incrementally so they outlive purged raw samples. */
+    /** Restore an exported history into an empty database (sessions are rebuilt by replaying the normal tracker). Returns the number of rows restored, or -1 if the database already has data. */
+    static synchronized int restore(Context ctx, CsvIO.Parsed p) {
+        Db db = Db.get(ctx); if (db.count() >= 5 || p.rows.isEmpty()) return -1;
+        P.put(ctx, "curMax", p.curMax); P.put(ctx, "chgMax", p.chgMax); P.put(ctx, "sgn", (long) p.sgn); Db.S prev = null;
+        for (Db.S s : p.rows) { db.insert(s); db.saveApps(s.id, s.apps); track(db, s, prev); prev = s; }
+        Insights.rev++; return p.rows.size();
+    }
+
     private static void track(Db db, Db.S s, Db.S prev) {
         int type = s.plug != 0 ? 1 : 0;
         Db.Sess x = db.lastSess();

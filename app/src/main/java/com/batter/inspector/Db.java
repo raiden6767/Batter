@@ -19,7 +19,7 @@ final class Db extends SQLiteOpenHelper {
     static synchronized Db get(Context c) { if (inst == null) inst = new Db(c.getApplicationContext()); return inst; }
     static synchronized void reset(Context c) {
         if (inst != null) { inst.close(); inst = null; }
-        c.getApplicationContext().deleteDatabase(FILE);
+        c.getApplicationContext().deleteDatabase(FILE); Insights.rev++;
     }
     private Db(Context c) { super(c, FILE, null, 3); }
 
@@ -145,6 +145,7 @@ final class Db extends SQLiteOpenHelper {
         return s;
     }
     void setImportant(String pkg, boolean on) {
+        Insights.rev++;
         ContentValues v = new ContentValues(); v.put("pkg", pkg); v.put("imp", on ? 1 : 0);
         getWritableDatabase().insertWithOnConflict("app", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
@@ -152,6 +153,7 @@ final class Db extends SQLiteOpenHelper {
     // ---------- recommendation decisions (dec: 1 = acted/opened settings, 2 = dismissed) ----------
     static final class Rec { long id, t; String k, pkg, title; int dec; double base; }
     void saveRec(String k, String pkg, String title, int dec, double base, long now) {
+        Insights.rev++;
         ContentValues v = new ContentValues(); v.put("k", k); v.put("pkg", pkg); v.put("title", title); v.put("t", now); v.put("dec", dec); v.put("base", base);
         getWritableDatabase().insert("rec", null, v);
     }

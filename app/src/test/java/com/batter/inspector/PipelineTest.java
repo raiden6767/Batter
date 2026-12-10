@@ -230,4 +230,31 @@ public class PipelineTest {
         long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
         assertNotNull(r.audit); assertTrue("counter pairs " + r.audit.ctrN, r.audit.ctrN > 20); assertTrue(r.audit.ctrNoise >= 0.01 && r.audit.ctrNoise <= 9);
     }
+
+    @Test public void coldStartGivesATypicalPhoneEstimateThatFadesAsDataArrives() {
+        long now = now8am(); List<Db.S> h = history(now, false, true);
+        Insights.Report early = Insights.analyze(now, h.subList(h.size() - 14, h.size()), U, 0);   // ~7 hours of samples
+        assertTrue("prior share " + early.priorShare, early.usingPrior); Insights.Eta e = early.eta(80); assertNotNull(e); assertEquals("typical", e.basis); assertTrue(e.lo <= e.h && e.h <= e.hi);
+        Insights.Report none = Insights.analyze(now, new ArrayList<>(), U, 0); assertNotNull("even an empty history must give a typical-phone estimate", none.eta(80));
+        Insights.Report full = Insights.analyze(now, h, U, 0); assertFalse(full.usingPrior); assertEquals(12, full.fit.on, 2.5);
+    }
+
+    @Test public void explainerPartsSumExactlyAndPointAtTheRealCause() {
+        long now = now8am(); List<Db.S> h = history(now, false, true); Insights.Report r = Insights.analyze(now, h, U, 0);
+        Insights.Explain x = Insights.explain(r); assertNotNull(x); assertEquals(x.obs - x.base, x.screen + x.bright + x.onOther + x.off, 1e-9);
+        // heavy standby in the last night: the standby component must light up (screen use is random in this synthetic world)
+        Insights.Report bad = Insights.analyze(now, history(now, true, true), U, 0); Insights.Explain y = Insights.explain(bad);
+        assertTrue("standby part " + y.off + " vs healthy " + x.off, y.off > 3 && y.off > x.off + 3); assertEquals(y.obs - y.base, y.screen + y.bright + y.onOther + y.off, 1e-9);
+    }
+
+    @Test public void sufficiencyNeedGrowsWithUncertaintyAndHeatPredictionBehaves() {
+        long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        r.habits.hour = 22; r.habits.n = 6; r.habits.hourShare = 5; r.hours = 100;
+        Insights.Suff a = Insights.sufficiency(r); assertNotNull(a); assertTrue(a.need >= 15 && a.need <= 100 && a.horizonH > 1 && a.horizonH <= 24);
+        r.back = new Insights.Backtest(); r.back.nT = 20; r.back.qLo = -0.3; r.back.qHi = 0.2; Insights.Suff b = Insights.sufficiency(r); r.back.qLo = -0.6; Insights.Suff c2 = Insights.sufficiency(r);
+        assertTrue(b.calibrated && c2.need >= b.need); r.habits.n = 1; assertNull(Insights.sufficiency(r));
+        Analytics.Thermal t = new Analytics.Thermal(); t.tau = 15; t.ambient = 24; t.gain = 1.5; t.hasGain = true;
+        double t1 = Insights.chargeHeat(t, 10, 28, 15), t2 = Insights.chargeHeat(t, 10, 28, 120);
+        assertTrue(t1 > 28 && t2 > t1 && t2 <= 24 + 15 + 1e-9); assertTrue(Double.isNaN(Insights.chargeHeat(null, 10, 28, 60)));
+    }
 }
