@@ -1,0 +1,5 @@
+Batter learns how your phone uses its battery and tells you what it found: how long you have left, why today was worse than usual, when you can safely unplug, how the battery is ageing, and which app or setting costs you the most.
+
+All of it is computed on your phone with small, transparent statistics (robust regression, smoothing, sequential tests, conformal intervals). There is no account, no ads, no analytics and no internet permission, so your data cannot leave the device. Passive monitoring uses a short job every 15 to 120 minutes and no resident process.
+
+Features: runtime estimate with honest uncertainty, per-app drain, charging and charger quality, capacity and resistance trends, heat and wear tracking, self-experiments you can run on your own phone, home-screen widget and quick-settings tile, CSV export and restore.

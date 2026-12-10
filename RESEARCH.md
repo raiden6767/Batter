@@ -69,3 +69,21 @@ Collect exports from several phones/OEMs, report ablation and coverage per devic
 - **Widget and quick tile.**
 
 All verified on the JVM with synthetic data only; nothing is validated on a device.
+
+## Prior-art check (v2.5)
+
+A quick web search per claim, not a systematic review. Findings:
+
+| Piece | What exists | Verdict |
+|---|---|---|
+| Per-app drain from coarse samples | Carat (Oliner et al., SenSys 2013) correlates energy-rate distributions with running apps across many phones. PowerTutor and others model per-component power. | Per-app attribution is **not novel**. Batter's differences are on-device only, a non-negative ridge fit with block bootstrap, and no server. |
+| Kalman/RTS smoothing of battery state | Kalman filters for state of charge are standard in battery management; a UKF paper smooths smartphone data (arXiv 2110.03534). | **Not novel** as a technique. The use here, smoothing the fuel-gauge level with a learned counter-noise term to weight drain fits, I could not find elsewhere. |
+| Conformal intervals | Several 2022–2026 papers apply conformal prediction to battery life and state of health. | **Not novel**. Calibrating time-to-burn-15-points on a phone, with held-out coverage reported, is a narrow use I did not find. |
+| Shiryaev–Roberts e-detector | E-detectors are from Shin, Ramdas and Rinaldo (arXiv 2203.03532). I found no battery application. | Method is theirs; the **battery application appears new**, but my search was shallow. |
+| Voltage-window health from partial charges | Partial-charge and incremental-voltage methods exist, including smartphone work (V-Health, He and Shin 2023; Hoque and Tarkoma 2015). | **Not novel**. Batter's version is a simple, uncalibrated index. |
+| N-of-1 randomised crossover on your own phone | N-of-1 trials are standard in medicine, and smartphone-run ones exist for health outcomes. I found none for phone energy use. | Method is old; **the application to a phone's own battery settings appears new**, but absence in a few searches is weak evidence. |
+| Oaxaca–Blinder explainer, forgetting-factor drift, BOCPD, isotonic, Theil–Sen | All standard in statistics and econometrics. | **Not novel**; used as off-the-shelf parts. |
+
+Honest summary: the individual parts are known. The defensible contribution is the engineering combination (all of it running on-device in about 90 KB with no network) and the self-experiment framing, not any single algorithm. Nothing here has been validated on real phones, so no accuracy claim is made.
+
+Sources: [Carat, SenSys 2013](https://amplab.cs.berkeley.edu/publication/carat-sensys); [UKF for smartphone battery parameters](https://arxiv.org/pdf/2110.03534); [E-detectors](https://arxiv.org/pdf/2203.03532); [V-Health](https://rtcl.eecs.umich.edu/rtclweb/assets/publications/2023/eenergy23-he.pdf); [conformal SOH forecasting](https://arxiv.org/pdf/2603.24475).
