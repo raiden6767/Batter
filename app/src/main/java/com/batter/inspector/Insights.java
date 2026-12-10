@@ -14,11 +14,13 @@ final class Insights {
     static final int A_NONE = 0, A_APP = 1, A_USAGE = 2, A_OPT = 3;
 
     /** One discharge interval between two non-diagnostic samples; drop in percentage points of full charge. */
-    static final class Iv { long s0, end; double dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
+    static final class Iv { long s0, end; double dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN, mob = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
     static final class Run { long s0, end; double dtH, drop, rate; }
     static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
     /** Rolling-origin evaluation. mae[0..3] = flat rate / on-off split / + hour profile / + weekday profile. q = conformal 80% relative-error bound; cover = coverage of that bound on the held-out newest 30%. */
     static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN; int nTest, nT; }
+    static final class Net { boolean ok; String why; double offExtra, offLo, offHi, onExtra, onLo, onHi, mobileShare; }
+    static final class Charger { int src, n; double refW, recentW, dropPct; boolean flag; }
     static final class Bright { boolean ok; String why; double slope, lo, hi, med, sd, hoursOn, savePerH; }
     static final class Audit { double ctrNoise = Double.NaN; int ctrN; double curRatio = Double.NaN; int curSessions; }
     static final class Ocv { double[] v = new double[51]; int[] n = new int[51]; int bins; double at(double lvl) { return v[(int) Math.max(0, Math.min(50, Math.round(lvl / 2)))]; } }
@@ -46,7 +48,7 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
@@ -118,14 +120,15 @@ final class Insights {
     static List<Iv> intervals(List<Db.S> ss, double cap, Units u, Analytics.Fit prior, double brMax) { return intervals(ss, cap, u, prior, brMax, null); }
     static List<Iv> intervals(List<Db.S> ss, double cap, Units u, Analytics.Fit prior, double brMax, double[] audit) {
         List<Iv> out = new ArrayList<>(); double[][] sm = smoothLevels(ss, cap, u, prior, audit);
-        Db.S an = null, prev = null; int ai = 0; double accOn = 0, brSum = 0; int brN = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
+        Db.S an = null, prev = null; int ai = 0; double accOn = 0, brSum = 0, mobSum = 0; int brN = 0, mobN = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
         for (int bi = 0; bi < ss.size(); bi++) {
             Db.S b = ss.get(bi);
-            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; ai = bi; prev = b; accOn = 0; brSum = 0; brN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
+            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; ai = bi; prev = b; accOn = 0; brSum = 0; brN = 0; mobSum = 0; mobN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
             boolean adj = b.dt != Db.NA && b.dt == b.el - prev.el;
             if (!adj) ctx = false; // a (removed) diagnostic row sat in between: its screen context is unknown, so don't guess it
             if (b.on != Db.NA && adj) accOn += b.on; else onOk = false;
             if (adj && b.scr == 1 && b.br != Db.NA) { brSum += b.br; brN++; }
+            if (adj && b.net != Db.NA) { mobSum += b.net == 2 ? 1 : 0; mobN++; }
             if (adj && b.top != null && b.topMs != Db.NA) top.merge(b.top, b.topMs, Long::sum);
             if (adj && b.apps != null) for (Map.Entry<String, Long> x : b.apps.entrySet()) tot.merge(x.getKey(), x.getValue(), Long::sum);
             plug |= b.plug != 0; prev = b;
@@ -142,6 +145,7 @@ final class Insights {
                     double expd = prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off) ? 0 : dtH * (v.on * prior.on + (1 - v.on) * prior.off);
                     v.w = 1 / (var + Math.pow(0.25 * expd, 2) + 0.02);
                     if (brN > 0) v.br = Math.min(1, brSum / brN / brMax);
+                    if (mobN > 0) v.mob = mobSum / mobN;
                     Calendar c = Calendar.getInstance(); c.setTimeInMillis(b.wall); v.hour = c.get(Calendar.HOUR_OF_DAY); int dw = c.get(Calendar.DAY_OF_WEEK); v.wk = dw == Calendar.SATURDAY || dw == Calendar.SUNDAY ? 1 : 0;
                     if (onOk) v.apps = new HashMap<>(tot);
                     for (Map.Entry<String, Long> x : top.entrySet()) if (v.top == null || x.getValue() > v.topMs) { v.top = x.getKey(); v.topMs = x.getValue(); }
@@ -149,7 +153,7 @@ final class Insights {
                     out.add(v);
                 }
             }
-            an = b; ai = bi; accOn = 0; brSum = 0; brN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear();
+            an = b; ai = bi; accOn = 0; brSum = 0; brN = 0; mobSum = 0; mobN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear();
         }
         return out;
     }
@@ -186,7 +190,7 @@ final class Insights {
         r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot); r.daysOfData = md.blk.length == 0 ? 0 : Arrays.stream(md.blk).max().getAsInt() + 1;
         r.boot = Analytics.bootstrap(md.d, md.on, md.off, md.w, md.blk, 80, 7);
         for (Iv v : r.ivs) if (v.on >= 0.5 && v.dtH * v.on > 0.05) v.rateOn = Math.max(0, (v.drop - (Double.isNaN(r.fit.off) ? 0 : r.fit.off) * v.dtH * (1 - v.on)) / (v.dtH * v.on));
-        r.bright = bright(r.ivs, now);
+        r.bright = bright(r.ivs, now); r.net = network(r.ivs, now);
 
         // ----- screen-off standby runs & anomaly -----
         Run cur = null; Iv last = null;
@@ -331,6 +335,44 @@ final class Insights {
         if (!Double.isNaN(cH) && !Double.isNaN(cL) && out.nTest >= 3) { int ok = 0; for (int k = cal; k < n; k++) if (e[k] <= cH && e[k] >= cL) ok++; out.cover = ok / (double) out.nTest; }
     }
 
+    /** Does mobile data cost extra? drain = (off + offM*mob)*h_off + (on + onM*mob)*h_on, non-negative, day-block bootstrap; reported only when mobile and non-mobile time are both well represented and the range clears zero. */
+    static Net network(List<Iv> ivs, long now) {
+        List<Iv> use = new ArrayList<>(); for (Iv v : ivs) if (v.end >= now - 30 * DAY && !Double.isNaN(v.mob)) use.add(v);
+        Net o = new Net(); double hM = 0, hN = 0; for (Iv v : use) { hM += v.mob * v.dtH; hN += (1 - v.mob) * v.dtH; } o.mobileShare = hM + hN > 0 ? hM / (hM + hN) : 0;
+        int[] day = dayBlocks(use); int days = day.length == 0 ? 0 : Arrays.stream(day).max().getAsInt() + 1;
+        if (hM < 6 || hN < 6 || days < 3) { o.why = String.format(Locale.US, "Needs about 6 h each on mobile data and off it, over 3+ days (have %.1f h and %.1f h).", hM, hN); return o; }
+        int n = use.size(); double[][] cols = new double[4][n]; double[] y = new double[n], w = new double[n]; double ws = 0; for (Iv v : use) ws += v.w;
+        for (int k = 0; k < n; k++) { Iv v = use.get(k); y[k] = v.drop; cols[0][k] = v.dtH * (1 - v.on); cols[1][k] = v.dtH * v.on; cols[2][k] = v.dtH * (1 - v.on) * v.mob; cols[3][k] = v.dtH * v.on * v.mob; w[k] = v.w * n / ws; }
+        double[] lam = new double[4]; for (int j = 2; j < 4; j++) { double c2 = 0; for (int k = 0; k < n; k++) c2 += w[k] * cols[j][k] * cols[j][k]; lam[j] = 0.02 * c2; }
+        double[] x = Analytics.nnls(cols, y, w, lam, 200); o.offExtra = x[2]; o.onExtra = x[3];
+        double[][] bs = Analytics.bootNnls(cols, y, lam, day, 60, 17); if (bs.length < 20) { o.why = "Not enough separate days yet."; return o; }
+        double[] a = new double[bs.length], b = new double[bs.length]; for (int k = 0; k < a.length; k++) { a[k] = bs[k][2]; b[k] = bs[k][3]; }
+        o.offLo = Analytics.quantile(a, 0.1); o.offHi = Analytics.quantile(a, 0.9); o.onLo = Analytics.quantile(b, 0.1); o.onHi = Analytics.quantile(b, 0.9);
+        o.ok = o.offLo > 0.05 || o.onLo > 0.5; if (!o.ok) o.why = String.format(Locale.US, "No reliable mobile-data effect found yet (standby +%.2f…%.2f, screen-on +%.1f…%.1f %%/h).", o.offLo, o.offHi, o.onLo, o.onHi); return o;
+    }
+
+    /** Charger/cable health: median charging power in the 30-70% window per session and plug type; flags when the latest 3 sessions deliver >= 15% less than the earlier median (cool battery only, so thermal throttling is not mistaken for a bad charger). */
+    static List<Charger> chargerCheck(List<Db.S> all, Units u) {
+        TreeMap<Integer, List<Double>> bySrc = new TreeMap<>(); int i = 0;
+        while (i < all.size()) {
+            Db.S s0 = all.get(i); if (s0.plug == 0) { i++; continue; }
+            int j = i + 1; List<Double> pw = new ArrayList<>(); double hot = 0;
+            for (int k = i; k < all.size() && all.get(k).plug != 0 && all.get(k).boot == s0.boot; k++) {
+                Db.S s = all.get(k); j = k + 1; double mA = u.mA(s.cur);
+                if (s.lvl >= 30 && s.lvl <= 70 && s.volt != Db.NA && !Double.isNaN(mA) && mA > 200) { if (s.temp != Db.NA && s.temp > 400) hot++; else pw.add(mA * s.volt / 1e6); }
+            }
+            if (pw.size() >= 3 && hot == 0) bySrc.computeIfAbsent(s0.plug, k -> new ArrayList<>()).add(Analytics.median(arr(pw)));
+            i = Math.max(j, i + 1);
+        }
+        List<Charger> out = new ArrayList<>();
+        for (Map.Entry<Integer, List<Double>> e : bySrc.entrySet()) {
+            List<Double> l = e.getValue(); if (l.size() < 6) continue; Charger c = new Charger(); c.src = e.getKey(); c.n = l.size();
+            c.refW = Analytics.median(arr(l.subList(0, l.size() - 3))); c.recentW = Analytics.median(arr(l.subList(l.size() - 3, l.size())));
+            c.dropPct = (1 - c.recentW / c.refW) * 100; c.flag = c.dropPct >= 15; out.add(c);
+        }
+        return out;
+    }
+
     /** Does brightness explain drain? drain = off*h_off + (on0 + on1*B)*h_on, non-negative; reported only if the bootstrap says on1 > 0 and brightness actually varied. */
     static Bright bright(List<Iv> ivs, long now) {
         List<Iv> use = new ArrayList<>(); for (Iv v : ivs) if (v.end >= now - 21 * DAY && v.on >= 0.3 && !Double.isNaN(v.br)) use.add(v);
@@ -420,7 +462,7 @@ final class Insights {
             double[] dd = new double[wc.size()], hh = new double[wc.size()]; for (int k = 0; k < dd.length; k++) { dd[k] = wc.get(k)[0] / DAY; hh[k] = wc.get(k)[1] / ref * 100; }
             if (r.health.indexPct > 91) r.health.rulDays = Analytics.fadeOutlook(dd, hh, 90, 5);
         }
-        r.wear = wear(all, now);
+        r.wear = wear(all, now); r.chargers = chargerCheck(all, u);
         List<Double> cw = new ArrayList<>(); for (Db.S x : all) if (x.plug != 0 && x.cur != Db.NA && x.volt != Db.NA && u.mA(x.cur) > 300) cw.add(u.mA(x.cur) * x.volt / 1e6);
         if (cw.size() >= 5) r.chargeW = Analytics.median(arr(cw));
         if (!Double.isNaN(r.fit.on) && !Double.isNaN(r.fit.off) && r.hours >= r.learnNeed) { // lightweight state for the sampler (it must not run a full analysis)

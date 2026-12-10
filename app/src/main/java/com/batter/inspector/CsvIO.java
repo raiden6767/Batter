@@ -17,7 +17,7 @@ final class CsvIO {
                 s.status = Integer.parseInt(c[6]); s.plug = Integer.parseInt(c[7]); s.scr = Integer.parseInt(c[8]); s.mode = Integer.parseInt(c[9]);
                 s.el = Long.parseLong(c[10]); s.boot = Long.parseLong(c[11]); s.dt = c[12].isEmpty() ? Db.NA : Long.parseLong(c[12]); s.on = c[13].isEmpty() ? Db.NA : Long.parseLong(c[13]);
                 s.top = c[14].isEmpty() ? null : c[14]; s.topMs = c[15].isEmpty() ? Db.NA : Long.parseLong(c[15]); s.br = c[16].isEmpty() ? Db.NA : Long.parseLong(c[16]);
-                s.cur = c[17].isEmpty() ? Db.NA : Long.parseLong(c[17]); s.chg = c[18].isEmpty() ? Db.NA : Long.parseLong(c[18]);
+                s.cur = c[17].isEmpty() ? Db.NA : Long.parseLong(c[17]); s.chg = c[18].isEmpty() ? Db.NA : Long.parseLong(c[18]); s.net = c.length > 19 && !c[19].isEmpty() ? Long.parseLong(c[19]) : Db.NA;
                 if (s.cur != Db.NA) p.curMax = Math.max(p.curMax, Math.abs(s.cur)); if (s.chg != Db.NA) p.chgMax = Math.max(p.chgMax, s.chg);
                 if (!sgnKnown && s.cur != Db.NA && s.cur != 0 && !c[4].isEmpty()) { double mA = Double.parseDouble(c[4]); if (mA != 0) { p.sgn = (mA > 0) == (s.cur > 0) ? 1 : -1; sgnKnown = true; } }
                 p.rows.add(s);

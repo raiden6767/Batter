@@ -257,4 +257,44 @@ public class PipelineTest {
         double t1 = Insights.chargeHeat(t, 10, 28, 15), t2 = Insights.chargeHeat(t, 10, 28, 120);
         assertTrue(t1 > 28 && t2 > t1 && t2 <= 24 + 15 + 1e-9); assertTrue(Double.isNaN(Insights.chargeHeat(null, 10, 28, 60)));
     }
+
+    @Test public void mobileDataCostIsFoundWhenItExistsAndNotWhenItDoesNot() {
+        long now = now8am(); Random rnd = new Random(12);
+        for (boolean real : new boolean[]{true, false}) {
+            List<Insights.Iv> ivs = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                Insights.Iv v = new Insights.Iv(); v.end = now - (i / 8) * 86400000L - (i % 8) * 3600000L; v.s0 = v.end - 3600000L; v.dtH = 1; v.on = i % 4 == 0 ? 0.6 : 0; v.mob = rnd.nextInt(3) == 0 ? 1 : 0;
+                v.drop = 0.6 * (1 - v.on) + 9 * v.on + (real ? v.mob * (0.9 * (1 - v.on) + 3 * v.on) : 0) + 0.15 * rnd.nextGaussian(); v.drop = Math.max(0, v.drop); ivs.add(v);
+            }
+            Insights.Net n = Insights.network(ivs, now);
+            if (real) { assertTrue(n.why, n.ok); assertEquals(0.9, n.offExtra, 0.5); } else assertFalse("no effect must not be reported", n.ok);
+        }
+    }
+
+    @Test public void chargerQualityFlagsADegradedCableButNotAStableOne() {
+        for (boolean degrade : new boolean[]{true, false}) {
+            List<Db.S> h = new ArrayList<>(); long el = 1_000_000, wall = now8am() - 40 * 86400000L;
+            for (int n = 0; n < 12; n++) {
+                double mA = degrade && n >= 9 ? 1500 : 3000; wall += 86400000L * 3;
+                for (int k = 0; k < 6; k++) { h.add(samp(wall, el, 35 + k * 5, 1, mA, 4000, 280, 0)); wall += 600000L; el += 600000L; }
+                h.add(samp(wall, el, 90, 0, -300, 4100, 250, 0)); el += 3600000L;
+            }
+            List<Insights.Charger> c = Insights.chargerCheck(h, U);
+            assertEquals(1, c.size()); assertEquals(degrade, c.get(0).flag); if (degrade) assertEquals(50, c.get(0).dropPct, 5); else assertEquals(0, c.get(0).dropPct, 1);
+        }
+    }
+
+    @Test public void forgettingModelFollowsADriftThatAFlatWindowWouldSmear() {
+        long now = now8am(); List<Insights.Iv> ivs = new ArrayList<>();
+        for (int i = 0; i < 30 * 12; i++) {
+            Insights.Iv v = new Insights.Iv(); v.end = now - (30 * 12 - i) * 2 * 3600000L; v.s0 = v.end - 7200000L; v.dtH = 2; v.on = i % 3 == 0 ? 0.5 : 0; v.hour = 12;
+            // a persistent shift; short episodes are deliberately treated as outliers
+            boolean after = v.end > now - 12 * 86400000L; v.drop = (after ? 2.0 : 0.7) * (1 - v.on) * 2 + 8 * v.on * 2; ivs.add(v);
+        }
+        Insights.Model m = Insights.modelAt(ivs, now);
+        double[] d = new double[ivs.size()], on = new double[d.length], off = new double[d.length]; for (int i = 0; i < d.length; i++) { d[i] = ivs.get(i).drop; on[i] = 2 * ivs.get(i).on; off[i] = 2 * (1 - ivs.get(i).on); }
+        double flat = Analytics.fit(d, on, off).off;
+        System.out.printf("DRIFT standby rate: forgetting %.2f flat %.2f truth 2.00%n", m.fit.off, flat);
+        assertTrue("forgetting " + m.fit.off + " flat " + flat, m.fit.off > flat + 0.2 && m.fit.off < 2.05);
+    }
 }

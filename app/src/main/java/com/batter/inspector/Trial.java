@@ -15,7 +15,8 @@ final class Trial {
             {"dark", "Dark theme", "Turn dark theme ON all day"},
             {"saver", "Battery Saver", "Turn Battery Saver ON all day"},
             {"hz", "Lower refresh rate", "Set the display to its lowest refresh rate all day"},
-            {"dim", "Dimmer screen", "Keep brightness at 40% or lower all day"}};
+            {"dim", "Dimmer screen", "Keep brightness at 40% or lower all day"},
+            {"self", "Batter's own cost (Reliable mode)", "Batter switches Reliable mode on by itself today. Nothing for you to do."}};
 
     static final class Plan { String key, title, armB, pkg = ""; long start; int pairs; String[] order; Set<Long> done = new TreeSet<>(); boolean finished() { return today() >= start + 2L * pairs; } }
     static final class Result { int pairs; double effectPct = Double.NaN, p = Double.NaN; double minP; String title; }
@@ -40,7 +41,23 @@ final class Trial {
     static void start(Context c, String key, String title, String armB, String pkg, int pairs) {
         Plan p = new Plan(); p.key = key; p.title = title; p.armB = armB; p.pkg = pkg == null ? "" : pkg; p.pairs = pairs; p.start = today(); p.order = randomOrder(pairs, new SecureRandom()); save(c, p);
     }
-    static void cancel(Context c) { P.put(c, "xp", ""); }
+    static void cancel(Context c) { Plan p = load(c); if (p != null && p.key.equals("self")) restoreSelf(c); P.put(c, "xp", ""); }
+
+    /** "self" experiments need no user action: Batter flips its own Reliable mode per the schedule and confirms the day only if the switch succeeded. */
+    static void applySelf(Context c) {
+        Plan p = load(c); if (p == null || !p.key.equals("self")) return;
+        if (P.l(c, "xpRel0", -1) < 0) P.put(c, "xpRel0", P.b(c, "reliable", false) ? 1 : 0);
+        String arm = armOn(p, today()); if (arm == null) { restoreSelf(c); return; }
+        boolean want = arm.equals("B"); if (P.b(c, "reliable", false) != want) {
+            try { P.put(c, "reliable", want); if (want) MonitorService.start(c, 0); else MonitorService.stop(c); } catch (RuntimeException e) { P.put(c, "reliable", !want); return; }
+        }
+        if (want && !p.done.contains(today())) { p.done.add(today()); save(c, p); }
+    }
+    static void restoreSelf(Context c) {
+        long was = P.l(c, "xpRel0", -1); if (was < 0) return; boolean w = was == 1;
+        if (P.b(c, "reliable", false) != w) { P.put(c, "reliable", w); try { if (w) MonitorService.start(c, 0); else MonitorService.stop(c); } catch (RuntimeException ignored) { } }
+        P.put(c, "xpRel0", -1L);
+    }
 
     /** "A" or "B" for today, or null when the plan is over. */
     static String armOn(Plan p, long day) { long k = day - p.start; if (k < 0 || k >= 2L * p.pairs) return null; return String.valueOf(p.order[(int) (k / 2)].charAt((int) (k % 2))); }
@@ -95,6 +112,7 @@ final class Trial {
         if (r.pairs < 3) line = p.title + ": not enough complete days to judge (" + r.pairs + " usable pairs). Nothing concluded.";
         else line = String.format(Locale.US, "%s: drain %+.0f%% with the setting on (%d pairs, randomisation p = %.3f). %s", p.title, r.effectPct, r.pairs, r.p,
                 r.p < 0.05 ? "Statistically clear." : "Not statistically clear" + (r.minP > 0.05 ? " (too few pairs to ever reach p < 0.05)." : "."));
+        if (p.key.equals("self") && r.pairs >= 3) line += " That is Batter's own marginal cost of Reliable mode over Passive mode.";
         String h = P.s(c, "xpHist"); P.put(c, "xpHist", (line + "\n" + h).trim()); cancel(c);
     }
 }

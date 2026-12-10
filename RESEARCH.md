@@ -54,3 +54,18 @@ Drain over an interval of `h` hours is `drop = r_off·h_off + r_on(B)·h_on + no
 
 ## Next experiments
 Collect exports from several phones/OEMs, report ablation and coverage per device; measure overhead with a controlled A/B; add an OCV-based state-of-charge correction at rest; fleet-free personalisation priors from screen/profile structure.
+
+## v2.4: robustness and capability
+
+- **Fail-soft cache:** analysis is cached by data revision and never throws into the UI; errors are counted and shown on the Device tab.
+- **Drift tracking:** exponential forgetting (10-day half-life, 45-day window) so a persistently changed phone is followed, not averaged. Short episodes are still treated as outliers.
+- **Fuzz tests and CSV restore:** random chaotic histories must never crash or yield NaN; an export can be re-imported into an empty database.
+- **Cold-start prior:** a typical-phone rate, scaled by capacity, blended in with 3 pseudo-hours and fading as data arrives.
+- **Explainer:** Oaxaca–Blinder decomposition of the last 24 h against a typical day; parts sum exactly to the gap. Descriptive, not causal.
+- **Unplug planner:** the charge level that covers the usual stretch to the next typical charge hour, using the conformal margin.
+- **Charge-heat model:** the thermal RC fit predicts temperature after charging at the usual power.
+- **Mobile-data covariate and charger quality:** extra drain by connection type; delivered watts per charger type with a drop flag.
+- **Self-experiment:** the N-of-1 engine measures Batter's own cost by toggling Reliable mode.
+- **Widget and quick tile.**
+
+All verified on the JVM with synthetic data only; nothing is validated on a device.

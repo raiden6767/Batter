@@ -51,6 +51,11 @@ final class Collector {
         int cc = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER); s.chg = cc == Integer.MIN_VALUE || cc <= 0 ? Db.NA : cc;
         s.scr = ctx.getSystemService(PowerManager.class).isInteractive() ? 1 : 0;
         learn(ctx, s.cur, s.chg, s.status, s.plug, true);
+        try { // connection type only: 1 Wi-Fi, 2 mobile data, 3 other, 0 none
+            android.net.ConnectivityManager cm = ctx.getSystemService(android.net.ConnectivityManager.class); android.net.Network nw = cm.getActiveNetwork();
+            android.net.NetworkCapabilities nc = nw == null ? null : cm.getNetworkCapabilities(nw);
+            s.net = nc == null ? 0 : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? 1 : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? 2 : 3;
+        } catch (Exception ignored) { }
         if (s.scr == 1) { // brightness only means something with the screen on, and only when set by hand (adaptive mode doesn't update the setting)
             try {
                 android.content.ContentResolver cr2 = ctx.getContentResolver();
@@ -78,6 +83,7 @@ final class Collector {
             if (wall - P.l(ctx, "purge", 0) > 86400000L) { db.purge(wall); P.put(ctx, "purge", wall); }
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
             try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
+            try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);
