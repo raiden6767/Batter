@@ -15,7 +15,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
+      # the runner image already ships an Android SDK; just accept licenses and make sure the needed packages exist
+      - run: yes | sdkmanager --licenses > /dev/null || true
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@v4
