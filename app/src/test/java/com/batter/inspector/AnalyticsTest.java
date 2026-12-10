@@ -93,16 +93,6 @@ public class AnalyticsTest {
         for (double v : x) assertTrue(v >= 0);
     }
 
-    @Test public void cusumFindsSustainedShiftButNotNoiseOrASpike() {
-        java.util.Random r = new java.util.Random(2); double[] x = new double[24];
-        for (int i = 0; i < 24; i++) x[i] = (i < 14 ? 0.7 : 1.4) + 0.05 * r.nextGaussian();
-        Analytics.Change c = Analytics.cusum(x, 8);
-        assertNotNull(c); assertTrue(c.idx >= 12 && c.idx <= 15); assertTrue(c.after > c.before * 1.6);
-        double[] flat = new double[24]; for (int i = 0; i < 24; i++) flat[i] = 0.7 + 0.05 * r.nextGaussian();
-        assertNull(Analytics.cusum(flat, 8));
-        flat[15] = 3.0; assertNull("a single bad night is not a regime change", Analytics.cusum(flat, 8));
-    }
-
     @Test public void theilSenResistsOutliersAndLevelAfterMatchesRuntime() {
         double[] x = new double[20], y = new double[20]; for (int i = 0; i < 20; i++) { x[i] = i; y[i] = 5000 - 3 * i; } y[4] = 100; y[17] = 9000;
         assertEquals(-3, Analytics.theilSen(x, y), 0.01);
@@ -160,5 +150,55 @@ public class AnalyticsTest {
         double fri = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.FRIDAY, 20, 0, 1), tue = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.TUESDAY, 20, 0, 1);
         assertTrue("Friday evening runs into the weekend profile", fri < tue);
         assertEquals(Analytics.runtime(70, 12, 1, f[0], 0.1, 9, 0, 1), Analytics.runtime(70, 12, 1, new double[][]{f[0], f[0]}, 0.1, java.util.Calendar.MONDAY, 9, 0, 1), 1e-9);
+    }
+
+    @Test public void isotonicRegressionIsMonotoneAndOptimalOnAKnownCase() {
+        double[] y = {1, 3, 2, 4, 3.5, 5}, w = {1, 1, 1, 1, 1, 1}; double[] f = Analytics.isotonic(y, w);
+        for (int i = 1; i < f.length; i++) assertTrue(f[i] >= f[i - 1]);
+        assertEquals(2.5, f[1], 1e-9); assertEquals(2.5, f[2], 1e-9); assertEquals(3.75, f[3], 1e-9); assertEquals(3.75, f[4], 1e-9);
+    }
+
+    @Test public void bayesianChangePointSeesShiftButNotNoise() {
+        double calm = 0, shifted = 0; int trials = 30;
+        for (int sd = 0; sd < trials; sd++) {
+            java.util.Random r = new java.util.Random(sd); double[] a = new double[40], b = new double[40];
+            for (int i = 0; i < 40; i++) { a[i] = Math.log(0.7) + 0.1 * r.nextGaussian(); b[i] = Math.log(i < 34 ? 0.7 : 1.4) + 0.1 * r.nextGaussian(); }
+            calm += Analytics.bocpd(a, 0.01, 8, 80).pRecent / trials; shifted += Analytics.bocpd(b, 0.01, 8, 80).pRecent / trials;
+        }
+        System.out.printf("BOCPD calm %.2f shifted %.2f%n", calm, shifted);
+        assertTrue("no shift should rarely look like one: " + calm, calm < 0.25); assertTrue("shift should be seen: " + shifted, shifted > 0.8);
+        assertEquals(34, Analytics.bocpd(shiftSeries(), 0.01, 8, 80).start, 3);
+    }
+    static double[] shiftSeries() { java.util.Random r = new java.util.Random(99); double[] b = new double[40]; for (int i = 0; i < 40; i++) b[i] = Math.log(i < 34 ? 0.7 : 1.4) + 0.05 * r.nextGaussian(); return b; }
+
+    @Test public void eDetectorKeepsItsFalseAlarmBudget() {
+        java.util.Random r = new java.util.Random(3); int steps = 40000, alarms = 0; double[] z = new double[steps];
+        for (int i = 0; i < steps; i++) z[i] = r.nextGaussian();
+        alarms = Analytics.srDetector(z, 40).alarms.length;
+        System.out.printf("SR false alarms %d in %d null steps (budget <= %d)%n", alarms, steps, steps / 40);
+        assertTrue("average run length must be >= 40: alarms " + alarms, alarms <= steps / 40);
+        double[] sh = new double[30]; for (int i = 0; i < 30; i++) sh[i] = i < 10 ? r.nextGaussian() : 3 + r.nextGaussian();
+        Analytics.Sr d = Analytics.srDetector(sh, 40); assertTrue(d.alarms.length > 0 && d.alarms[0] < 15);
+    }
+
+    @Test public void counterNoiseIsLearnedPerDevice() {
+        java.util.Random r = new java.util.Random(6); double[] noise = {0.1, 0.5, 2.0}, est = new double[3];
+        for (int c = 0; c < 3; c++) {
+            int n = 200; double[] dt = new double[n], rate = new double[n], lvl = new double[n], ctr = new double[n];
+            double x = 95; for (int k = 0; k < n; k++) { dt[k] = 0.5; rate[k] = 1; if (k > 0) x -= 0.5 * (1 + 0.1 * r.nextGaussian()) * (k % 40 == 0 ? 0 : 1); lvl[k] = Math.round(x); ctr[k] = x + noise[c] * r.nextGaussian(); if (x < 10) x = 95; }
+            double[] none = new double[n]; java.util.Arrays.fill(none, Double.NaN); double[][] sm = Analytics.smooth(dt, rate, lvl, none, 0.25);
+            est[c] = Analytics.counterNoise(ctr, sm[0], sm[1]);
+        }
+        System.out.printf("COUNTER noise var est %s (truth %.2f %.2f %.2f)%n", java.util.Arrays.toString(est), 0.01, 0.25, 4.0);
+        assertTrue(est[0] < est[1] && est[1] < est[2]); assertEquals(4.0, est[2], 2.0);
+    }
+
+    @Test public void fadeOutlookForecastsWhenCapacityEndsTheLimit() {
+        java.util.Random r = new java.util.Random(4); int n = 40; double[] d = new double[n], h = new double[n];
+        for (int i = 0; i < n; i++) { d[i] = i * 10; h[i] = 100 - 0.5 * Math.sqrt(d[i]) + 0.3 * r.nextGaussian(); } // reaches 85% at t = 900 days
+        double[] o = Analytics.fadeOutlook(d, h, 85, 1); assertNotNull(o);
+        double remaining = 900 - d[n - 1];
+        System.out.printf("RUL %.0f [%.0f,%.0f] truth %.0f%n", o[0], o[1], o[2], remaining);
+        assertTrue(o[1] <= remaining * 1.15 && o[2] >= remaining * 0.85); assertNull(Analytics.fadeOutlook(d, new double[n], 85, 1));
     }
 }

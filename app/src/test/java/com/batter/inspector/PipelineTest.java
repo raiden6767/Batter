@@ -176,4 +176,58 @@ public class PipelineTest {
         // raw integer levels give whole-number drops (distance 0); smoothed ones are sub-percent. They must differ, and weights must be positive and finite.
         assertTrue(sm / n > 0.01); assertTrue(r.ivs.stream().allMatch(v -> v.w > 0 && Double.isFinite(v.w) && v.var > 0));
     }
+
+    // ---- OCV / voltage-window capacity ----
+    static double ocvOf(double socPct) { return 3.5 + 0.7 * socPct / 100 + 0.05 * Math.sin(socPct / 100 * 6); }
+    static List<Db.S> chargeWorld(double[] capsMah, double R) {
+        List<Db.S> out = new ArrayList<>(); Random rnd = new Random(2); long wall = now8am() - 80 * 86400000L, el = 1_000_000;
+        for (int k = 0; k < 120; k++) { double soc = 10 + 85 * rnd.nextDouble(); Db.S s = samp(wall, el, Math.round(soc), 0, -50 + rnd.nextGaussian() * 5, ocvOf(soc) * 1000 + 0.05 * 0.1 * 1000 + rnd.nextGaussian() * 2, 250, 0); s.scr = 0; out.add(s); wall += 600000L; el += 600000L; }
+        for (int n = 0; n < capsMah.length; n++) {
+            wall += 86400000L * 9; double C = capsMah[n], soc = 8 + 4 * rnd.nextDouble();
+            while (soc < 96) {
+                out.add(samp(wall, el, Math.round(soc), 1, 1500, (ocvOf(soc) + 1.5 * R) * 1000, 260, 0)); out.get(out.size() - 1).chg = Math.round(soc / 100 * C * 1000);
+                soc += 1.5 * (5 / 60.0) / C * 1000 * 100; wall += 300000L; el += 300000L;
+            }
+            out.add(samp(wall, el, 96, 0, -300, 4100, 250, 0)); el += 3 * 3600000L; // unplugged: ends the stretch
+        }
+        return out;
+    }
+
+    @Test public void voltageWindowCapacityTracksAgeingFromPartialCharges() {
+        double[] caps = new double[9]; for (int i = 0; i < caps.length; i++) caps[i] = 4000 - 40 * i; // 8% fade over 9 sessions
+        List<Db.S> w = chargeWorld(caps, 0.10);
+        Insights.Ocv o = Insights.ocv(w, U, 0.10); assertTrue("ocv bins " + o.bins, o.bins >= 10);
+        for (int k = 1; k <= 50; k++) if (!Double.isNaN(o.v[k]) && !Double.isNaN(o.v[k - 1])) assertTrue(o.v[k] >= o.v[k - 1] - 1e-12);
+        double v1 = o.at(30), v2 = o.at(80); assertFalse(Double.isNaN(v1)); assertEquals(ocvOf(30), v1, 0.04);
+        List<double[]> q = Insights.windowCap(w, U, 0.10, v1, v2); assertTrue("sessions " + q.size(), q.size() >= 8);
+        double idx = q.get(q.size() - 1)[1] / q.get(0)[1] * 100; System.out.printf("WINDOW index %.1f (truth %.1f), Q0 %.0f%n", idx, 100.0 * caps[caps.length - 1] / caps[0], q.get(0)[1]);
+        assertEquals(100.0 * caps[caps.length - 1] / caps[0], idx, 4.0); assertEquals(0.5 * 4000, q.get(0)[1], 0.08 * 2000);
+    }
+
+    @Test public void currentSensorIsCheckedAgainstTheChargeCounter() {
+        for (double scale : new double[]{1.0, 0.5}) {
+            List<Db.S> h = new ArrayList<>(); long el = 1_000_000, wall = now8am(); double q = 3000;
+            for (int i = 0; i < 150; i++) { Db.S s = samp(wall + i * 20000L, el + i * 20000L, 60, 0, -400, 3900, 250, 2); q -= 400 * scale * 20 / 3600.0; s.chg = Math.round(q * 1000); h.add(s); }
+            Insights.Audit a = new Insights.Audit(); Insights.currentCheck(h, U, a);
+            assertEquals("scale " + scale, 1 / scale, a.curRatio, 0.08); assertEquals(1, a.curSessions);
+        }
+    }
+
+    @Test public void wearScoreRisesWithHeatAndHighChargeAndExplainsWhy() {
+        long now = now8am(); List<Db.S> cool = new ArrayList<>(), hot = new ArrayList<>(); long el = 1_000_000;
+        for (int i = 0; i < 24 * 4 * 5; i++) { cool.add(samp(now - (24 * 4 * 5 - i) * 900000L, el, 50, 0, -100, 3800, 250, 0)); hot.add(samp(now - (24 * 4 * 5 - i) * 900000L, el, 95, 0, -100, 4150, 400, 0)); el += 900000L; }
+        Insights.Wear a = Insights.wear(cool, now), b = Insights.wear(hot, now);
+        assertEquals(1.0, a.perDay, 0.05); assertTrue(b.perDay > 4 * a.perDay); assertTrue(b.shareHighSoc > 0.2 && b.shareHeat > 0.4); assertEquals(0, a.shareHighSoc, 0.01);
+    }
+
+    @Test public void whatIfMovesRuntimeTheRightWay() {
+        long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        double[] less = Insights.whatIf(r, 60, 0, 0.5, null, 0), more = Insights.whatIf(r, 60, 0, 1.5, null, 0), same = Insights.whatIf(r, 60, 0, 1, null, 0);
+        assertEquals(same[0], same[1], 1e-9); assertTrue(less[1] > less[0] && more[1] < more[0]);
+    }
+
+    @Test public void chargeCounterNoiseIsAuditedInThePipeline() {
+        long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        assertNotNull(r.audit); assertTrue("counter pairs " + r.audit.ctrN, r.audit.ctrN > 20); assertTrue(r.audit.ctrNoise >= 0.01 && r.audit.ctrNoise <= 9);
+    }
 }

@@ -38,6 +38,9 @@ Known limits: the bootstrap is only ~87% calibrated vs the nominal 90% in the sy
 ## v2.2 research-grade upgrades (see RESEARCH.md; JVM-tested on synthetic data only)
 Model-driven Kalman/RTS level smoother with variance weights; weekday/weekend rhythm with shrinkage; brightness covariate (schema v3, manual brightness only); conformal-calibrated runtime range with held-out coverage; effective DC resistance + trend; first-order thermal model; information-driven sampling cadence; 30-day CSV export with full fidelity and an offline `ReplayTest`.
 
+## v2.3 additions (JVM-tested on synthetic data; see RESEARCH.md items 10–16)
+Self-experiments (randomised crossover + exact test, morning reminder), sensor audit with adaptive counter noise, OCV/voltage-window health index with fade outlook, false-alarm-budgeted alerts, Bayesian change-point probability, ageing-stress index, what-if sliders. The old CUSUM was removed.
+
 ## Not verified on device (be sceptical here)
 - UI layout and rendering on real screens (no emulator available in the build environment).
 - JobScheduler cadence on vivo/other OEM builds; app-standby-bucket throttling of jobs if the app is never opened (use Reliable mode if gaps appear).

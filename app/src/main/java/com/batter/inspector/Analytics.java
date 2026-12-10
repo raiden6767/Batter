@@ -132,7 +132,8 @@ final class Analytics {
      * Returns {smoothed level, variance}: sub-percent resolution and a per-sample uncertainty that downstream fits use as weights.
      * dt[0], rate[0] unused (first sample has no predecessor).
      */
-    static double[][] smooth(double[] dt, double[] rate, double[] lvl, double[] ctr, double kappa) {
+    static double[][] smooth(double[] dt, double[] rate, double[] lvl, double[] ctr, double kappa) { return smooth(dt, rate, lvl, ctr, kappa, 0.09); }
+    static double[][] smooth(double[] dt, double[] rate, double[] lvl, double[] ctr, double kappa, double rc) {
         int n = lvl.length; double[] xf = new double[n], pf = new double[n], xp = new double[n], pp = new double[n];
         for (int k = 0; k < n; k++) {
             double x, p;
@@ -140,7 +141,7 @@ final class Analytics {
             else { double r = Math.max(0, rate[k]); x = xf[k - 1] - r * dt[k]; p = pf[k - 1] + sq(kappa * r * dt[k]) + 1e-4 * dt[k]; xp[k] = x; pp[k] = p; }
             double R = 1.0 / 12; double z = lvl[k];
             { double K = p / (p + R); x += K * (z - x); p *= 1 - K; }
-            if (!Double.isNaN(ctr[k])) { double Rc = 0.09, K = p / (p + Rc); x += K * (ctr[k] - x); p *= 1 - K; }
+            if (!Double.isNaN(ctr[k])) { double Rc = rc, K = p / (p + Rc); x += K * (ctr[k] - x); p *= 1 - K; }
             xf[k] = x; pf[k] = p;
         }
         double[] xs = xf.clone(), ps = pf.clone();
@@ -199,25 +200,99 @@ final class Analytics {
         double[][] out = new double[q][q]; for (int i = 0; i < q; i++) for (int j = 0; j < q; j++) out[i][j] = M[i][q + j]; return out;
     }
 
-    /** Persistent shift in a series (Page's CUSUM on robust z-scores). idx = first index of the new regime. Null if none. */
-    static final class Change { int idx; double before, after; }
-    static Change cusum(double[] x, int base) {
-        if (x.length < base + 4 || base < 4) return null;
-        double[] b = java.util.Arrays.copyOf(x, base); double med = median(b), sd = 1.4826 * Math.max(Math.max(mad(b, med), 0.1 * med), 0.05);
-        double sp = 0, sm = 0; int stP = base, stM = base;
-        for (int t = base; t < x.length; t++) {
-            double z = (x[t] - med) / sd;
-            sp = Math.max(0, sp + z - 0.5); if (sp == 0) stP = t + 1;
-            sm = Math.max(0, sm - z - 0.5); if (sm == 0) stM = t + 1;
-            boolean up = sp > 5, down = sm > 5;
-            if (!up && !down) continue;
-            int idx = up ? stP : stM;
-            if (x.length - idx < 3 || idx < 3) return null;
-            double before = median(java.util.Arrays.copyOf(x, idx)), after = median(java.util.Arrays.copyOfRange(x, idx, x.length));
-            if (Math.abs(after - before) < 0.25 * Math.max(before, 1e-9)) return null;
-            Change c = new Change(); c.idx = idx; c.before = before; c.after = after; return c;
+    /** Pool-adjacent-violators: the non-decreasing sequence closest (weighted least squares) to y. O(n). */
+    static double[] isotonic(double[] y, double[] w) {
+        int n = y.length; double[] v = new double[n], ww = new double[n]; int[] len = new int[n]; int m = 0;
+        for (int i = 0; i < n; i++) {
+            v[m] = y[i]; ww[m] = w[i]; len[m] = 1; m++;
+            while (m > 1 && v[m - 2] > v[m - 1]) { double t = ww[m - 2] + ww[m - 1]; v[m - 2] = (v[m - 2] * ww[m - 2] + v[m - 1] * ww[m - 1]) / t; ww[m - 2] = t; len[m - 2] += len[m - 1]; m--; }
         }
-        return null;
+        double[] out = new double[n]; int k = 0; for (int b = 0; b < m; b++) for (int q = 0; q < len[b]; q++) out[k++] = v[b]; return out;
+    }
+
+    /** Lanczos log-gamma (g = 7), for the Student-t predictive below. */
+    static double lgamma(double x) {
+        if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - lgamma(1 - x);
+        x -= 1; double[] c = {0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7};
+        double a = c[0], t = x + 7.5; for (int i = 1; i < 9; i++) a += c[i] / (x + i);
+        return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    }
+
+    /** Result of Bayesian online change-point detection: probability that the series changed within the last `recent` points, and the most likely start of the current regime. */
+    static final class Bocpd { double pRecent; int start; }
+    /**
+     * Adams & MacKay (2007) with a Normal-Gamma conjugate model (Student-t predictive) and constant hazard. Posterior over "run length" kept to `cap` entries.
+     * Cost O(n * cap); memory O(cap).
+     */
+    static Bocpd bocpd(double[] x, double hazard, int recent, int cap) {
+        Bocpd out = new Bocpd(); int n = x.length; if (n < 8) return out;
+        double med = median(x), sd = Math.max(1.4826 * mad(x, med), 0.05 * Math.max(Math.abs(med), 1e-3) + 0.02);
+        double[] mu = {med}, ka = {1}, al = {1}, be = {sd * sd}, p = {1};
+        for (int t = 0; t < n; t++) {
+            int m = p.length; double[] pred = new double[m];
+            for (int r = 0; r < m; r++) {
+                double df = 2 * al[r], sc2 = be[r] * (ka[r] + 1) / (al[r] * ka[r]), z = (x[t] - mu[r]);
+                pred[r] = Math.exp(lgamma((df + 1) / 2) - lgamma(df / 2) - 0.5 * Math.log(df * Math.PI * sc2) - (df + 1) / 2 * Math.log(1 + z * z / (df * sc2)));
+            }
+            int m2 = Math.min(m + 1, cap); double[] np = new double[m2], nm = new double[m2], nk = new double[m2], na = new double[m2], nb = new double[m2];
+            double cp = 0; for (int r = 0; r < m; r++) cp += p[r] * pred[r] * hazard;
+            np[0] = cp; nm[0] = med; nk[0] = 1; na[0] = 1; nb[0] = sd * sd;
+            for (int r = 0; r < m && r + 1 < m2; r++) {
+                np[r + 1] = p[r] * pred[r] * (1 - hazard);
+                nm[r + 1] = (ka[r] * mu[r] + x[t]) / (ka[r] + 1); nk[r + 1] = ka[r] + 1; na[r + 1] = al[r] + 0.5; nb[r + 1] = be[r] + ka[r] * (x[t] - mu[r]) * (x[t] - mu[r]) / (2 * (ka[r] + 1));
+            }
+            double z = 0; for (double v : np) z += v; if (z <= 0) { return out; } for (int r = 0; r < m2; r++) np[r] /= z;
+            mu = nm; ka = nk; al = na; be = nb; p = np;
+        }
+        int best = 0; for (int r = 1; r < p.length; r++) if (p[r] > p[best]) best = r;
+        for (int r = 0; r <= Math.min(recent, p.length - 1); r++) out.pRecent += p[r];
+        out.start = Math.max(0, n - best); return out;
+    }
+
+    /**
+     * Shiryaev-Roberts e-detector on standard scores: R_t = (1 + R_{t-1}) * e_t with e_t = mean over delta in {1,2,3} of exp(delta z - delta^2 / 2).
+     * Under "no change" each e_t has mean <= 1, so the average run length to a false alarm is >= c (Shin, Ramdas, Rinaldo): c = 40 means at most one
+     * false alarm per 40 tested runs on average, by construction. z is clipped to [-5, 5] (clipping only lowers e). Resets after each alarm.
+     */
+    static final class Sr { double R; int[] alarms = new int[0]; }
+    static Sr srDetector(double[] z, double c) {
+        Sr o = new Sr(); double R = 0; java.util.ArrayList<Integer> al = new java.util.ArrayList<>();
+        for (int t = 0; t < z.length; t++) {
+            double q = Math.max(-5, Math.min(5, z[t])), e = 0; for (int d = 1; d <= 3; d++) e += Math.exp(d * q - d * d / 2.0) / 3;
+            R = (1 + R) * e; if (R >= c) { al.add(t); R = 0; }
+        }
+        o.R = R; o.alarms = new int[al.size()]; for (int i = 0; i < o.alarms.length; i++) o.alarms[i] = al.get(i); return o;
+    }
+
+    /**
+     * Adaptive measurement noise for the charge counter (Sage-Husa idea, robust form): compare the counter percentage with the level-only smoothed state.
+     * var(resid) = Rc + var(state), so Rc = (1.4826*MAD)^2 - mean state variance. Clamped to [0.01, 9]. NaN when fewer than 20 paired points.
+     */
+    static double counterNoise(double[] ctr, double[] state, double[] stateVar) {
+        java.util.ArrayList<Double> r = new java.util.ArrayList<>(); double sv = 0; int n = 0;
+        for (int i = 0; i < ctr.length; i++) if (!Double.isNaN(ctr[i]) && !Double.isNaN(state[i])) { r.add(ctr[i] - state[i]); sv += stateVar[i]; n++; }
+        if (n < 20) return Double.NaN;
+        double[] a = new double[n]; for (int i = 0; i < n; i++) a[i] = r.get(i); double m = median(a), s = 1.4826 * mad(a, m);
+        return Math.max(0.01, Math.min(9, s * s - sv / n));
+    }
+
+    /**
+     * Capacity-fade outlook: health h(t) = a - b*sqrt(t) (the diffusion-limited growth law that dominates early calendar ageing), fitted with Theil-Sen on sqrt(t).
+     * Returns {median, p10, p90} days from the last point until h reaches `target`, by bootstrap over points; null if fade is not clearly positive.
+     */
+    static double[] fadeOutlook(double[] days, double[] h, double target, long seed) {
+        int n = days.length; if (n < 8) return null;
+        double[] sx = new double[n]; for (int i = 0; i < n; i++) sx[i] = Math.sqrt(Math.max(0, days[i] - days[0]));
+        double tNow = sx[n - 1]; java.util.Random rnd = new java.util.Random(seed); double[] res = new double[200]; int k = 0, pos = 0;
+        for (int d = 0; d < 200; d++) {
+            double[] bx = new double[n], by = new double[n]; Integer[] idx = new Integer[n]; for (int i = 0; i < n; i++) idx[i] = rnd.nextInt(n);
+            java.util.Arrays.sort(idx); for (int i = 0; i < n; i++) { bx[i] = sx[idx[i]]; by[i] = h[idx[i]]; }
+            double sl = theilSen(bx, by); if (Double.isNaN(sl)) continue;
+            double[] ic = new double[n]; for (int i = 0; i < n; i++) ic[i] = by[i] - sl * bx[i]; double a = median(ic);
+            if (sl < 0) { pos++; double ts = (a - target) / -sl; res[k++] = Math.max(0, ts * ts - tNow * tNow); }
+        }
+        if (k < 100 || pos < 0.9 * 200) return null;
+        double[] r = java.util.Arrays.copyOf(res, k); return new double[]{median(r), quantile(r, 0.1), quantile(r, 0.9)};
     }
 
     /** Median of pairwise slopes: a trend line that a few outliers cannot drag around. */
