@@ -1,0 +1,90 @@
+package com.batter.inspector;
+
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.Build;
+import android.os.Process;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** UsageStats access. Foreground time is usage, NOT energy; callers must word results as association only. */
+final class Usage {
+    static boolean has(Context c) {
+        try {
+            AppOpsManager a = c.getSystemService(AppOpsManager.class);
+            return a.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) { return false; }
+    }
+
+    private static String home;
+    static boolean ignored(Context c, String pkg) {
+        if (home == null) {
+            home = "";
+            try { ResolveInfo r = c.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY); if (r != null) home = r.activityInfo.packageName; } catch (Exception ignored) { }
+        }
+        return pkg.equals(c.getPackageName()) || pkg.equals(home) || pkg.equals("com.android.systemui") || pkg.equals("android");
+    }
+
+    static String label(Context c, String pkg) {
+        try { PackageManager pm = c.getPackageManager(); return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(); } catch (Exception e) { return pkg; }
+    }
+
+    static final class Iv { long on = Db.NA, topMs = Db.NA; String top; }
+
+    /** Screen-on time and dominant foreground app between two wall-clock instants. Null if the events can't be read. */
+    static Iv interval(Context c, long from, long to, boolean scrAtStart) {
+        try {
+            UsageStatsManager u = c.getSystemService(UsageStatsManager.class);
+            UsageEvents ev = u.queryEvents(from, to);
+            if (ev == null) return null;
+            UsageEvents.Event e = new UsageEvents.Event();
+            boolean scr = scrAtStart, saw = false; long scrT = from, on = 0;
+            HashMap<String, Long> start = new HashMap<>(), tot = new HashMap<>();
+            while (ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                int t = e.getEventType(); long ts = e.getTimeStamp(); String p = e.getPackageName();
+                if (t == 15) { if (!scr) { scr = true; scrT = ts; } saw = true; }            // SCREEN_INTERACTIVE (API 28)
+                else if (t == 16) { if (scr) { on += ts - scrT; scr = false; } close(start, tot, ts); saw = true; } // SCREEN_NON_INTERACTIVE
+                else if (t == 1) start.put(p, ts);                                             // ACTIVITY_RESUMED
+                else if (t == 2) { Long st = start.remove(p); if (st == null && scrAtStart) st = from; if (st != null) tot.merge(p, Math.max(0, ts - st), Long::sum); } // ACTIVITY_PAUSED
+            }
+            Iv r = new Iv();
+            if (Build.VERSION.SDK_INT >= 28 && (saw || !scrAtStart)) { // without screen events we only trust "was off all along"
+                if (scr) on += to - scrT;
+                r.on = Math.min(on, to - from);
+            } else if (Build.VERSION.SDK_INT >= 28) r.on = to - from; // screen on at start and no toggle seen
+            if (scr || !start.isEmpty()) close(start, tot, to);
+            for (Map.Entry<String, Long> x : tot.entrySet())
+                if (!ignored(c, x.getKey()) && (r.top == null || x.getValue() > r.topMs)) { r.top = x.getKey(); r.topMs = x.getValue(); }
+            return r;
+        } catch (Exception ex) { return null; }
+    }
+    private static void close(HashMap<String, Long> start, HashMap<String, Long> tot, long ts) {
+        for (Map.Entry<String, Long> x : start.entrySet()) tot.merge(x.getKey(), Math.max(0, ts - x.getValue()), Long::sum);
+        start.clear();
+    }
+
+    /** Foreground minutes per app, last 24 h, biggest first (UI-thread callers must not use this). */
+    static List<Object[]> top24h(Context c, int max) {
+        List<Object[]> out = new ArrayList<>();
+        try {
+            long now = System.currentTimeMillis();
+            Map<String, UsageStats> m = c.getSystemService(UsageStatsManager.class).queryAndAggregateUsageStats(now - 86400000L, now);
+            List<UsageStats> l = new ArrayList<>(m.values());
+            l.sort((a, b) -> Long.compare(b.getTotalTimeInForeground(), a.getTotalTimeInForeground()));
+            for (UsageStats x : l) {
+                if (x.getTotalTimeInForeground() < 60000 || out.size() >= max) break;
+                if (!ignored(c, x.getPackageName())) out.add(new Object[]{x.getPackageName(), x.getTotalTimeInForeground()});
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+}
