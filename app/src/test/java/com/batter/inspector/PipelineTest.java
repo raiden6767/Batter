@@ -98,4 +98,27 @@ public class PipelineTest {
         List<Insights.Iv> ivs = Insights.intervals(h, Double.NaN, U);
         assertTrue(ivs.stream().noneMatch(v -> v.end == h.get(mid).wall));
     }
+
+    @Test public void multiAppFitSeparatesHeavyFromLightAppsUsedTogether() {
+        long now = now8am(); Random rnd = new Random(3); List<Insights.Iv> ivs = new ArrayList<>();
+        for (int i = 0; i < 160; i++) {
+            Insights.Iv v = new Insights.Iv(); v.end = now - (long) (i / 8) * 86400000L - (i % 8) * 1800000L; v.s0 = v.end - 1800000L; v.dtH = 0.5; v.on = 1;
+            double fv = new double[]{1, 0, 0.5, 0.25}[i % 4], fc = new double[]{0, 1, 0.5, 0.25}[i % 4];
+            v.apps = new java.util.HashMap<>(); if (fv > 0) v.apps.put("video", (long) (fv * 1800000)); if (fc > 0) v.apps.put("chat", (long) (fc * 1800000));
+            v.drop = 0.5 * (fv * 20 + fc * 6 + (1 - fv - fc) * 10) + 0.2 * rnd.nextGaussian(); v.drop = Math.max(0, v.drop); ivs.add(v);
+        }
+        List<Insights.AppA> a = Insights.appRates(ivs, now, 10);
+        assertEquals("video", a.get(0).pkg); assertEquals(20, a.get(0).rate, 3);
+        Insights.AppA chat = a.stream().filter(x -> x.pkg.equals("chat")).findFirst().get(); assertEquals(6, chat.rate, 3);
+        assertTrue(a.get(0).lo < a.get(0).rate && a.get(0).rate < a.get(0).hi + 1e-9);
+    }
+
+    @Test public void backtestBeatsFlatRateGuessAndPlanPredictsLevel() {
+        long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        assertNotNull(r.back); assertTrue("skill vs naive " + r.back.skill, r.back.skill > 0.2);
+        r.last = new Db.S(); r.last.lvl = 80; r.habits.hour = 22; r.habits.n = 5; r.habits.hourShare = 4; r.hours = 100;
+        Insights.plan(r); assertNotNull(r.plan);
+        assertTrue(r.plan.mid < 80 && r.plan.mid > 0 && r.plan.lo <= r.plan.mid && r.plan.hi >= r.plan.mid);
+        assertTrue("boot range", r.boot.length >= 20);
+    }
 }

@@ -21,7 +21,7 @@ final class Db extends SQLiteOpenHelper {
         if (inst != null) { inst.close(); inst = null; }
         c.getApplicationContext().deleteDatabase(FILE);
     }
-    private Db(Context c) { super(c, FILE, null, 1); }
+    private Db(Context c) { super(c, FILE, null, 2); }
 
     @Override public void onConfigure(SQLiteDatabase d) { setWriteAheadLoggingEnabled(true); }
     @Override public void onCreate(SQLiteDatabase d) {
@@ -33,14 +33,17 @@ final class Db extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE sess(id INTEGER PRIMARY KEY,type INTEGER,t0 INTEGER,t1 INTEGER,e0 INTEGER,e1 INTEGER,boot INTEGER,l0 REAL,l1 REAL,c0 INTEGER,c1 INTEGER,tmin INTEGER,tmax INTEGER,peak INTEGER,src INTEGER,gaps INTEGER,n INTEGER,hi_ms INTEGER)");
         d.execSQL("CREATE TABLE ev(id INTEGER PRIMARY KEY,t INTEGER,type TEXT,dur INTEGER,info TEXT)");
         d.execSQL("CREATE TABLE app(pkg TEXT PRIMARY KEY,imp INTEGER)");
+        createApps(d);
         d.execSQL("CREATE TABLE rec(id INTEGER PRIMARY KEY,k TEXT,pkg TEXT,title TEXT,t INTEGER,dec INTEGER,base REAL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { /* v1: nothing to migrate yet */ }
+    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { if (o < 2) createApps(d); }
+    // sa: foreground ms per app inside the interval that ended at sample sid (top 5), for the multi-app regression.
+    private static void createApps(SQLiteDatabase d) { d.execSQL("CREATE TABLE IF NOT EXISTS sa(sid INTEGER,pkg TEXT,ms INTEGER)"); d.execSQL("CREATE INDEX IF NOT EXISTS sa_sid ON sa(sid)"); }
 
     // ---------- samples ----------
     static final class S {
         long id, wall, el, boot, dt = NA, on = NA, topMs = NA, volt = NA, temp = NA, cur = NA, chg = NA;
-        int mode, status, plug, scr; double lvl; String top;
+        int mode, status, plug, scr; double lvl; String top; java.util.Map<String, Long> apps;
     }
     private static final String COLS = "id,wall,el,boot,mode,lvl,volt,temp,cur,chg,status,plug,scr,dt,on_ms,top,top_ms";
     private static long L(Cursor c, int i) { return c.isNull(i) ? NA : c.getLong(i); }
@@ -69,7 +72,11 @@ final class Db extends SQLiteOpenHelper {
     /** Ascending; diag=false excludes high-rate diagnostic rows. */
     List<S> since(long wall, boolean diag) {
         List<S> out = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall>=?" + (diag ? "" : " AND mode<>2") + " ORDER BY wall,id", new String[]{"" + wall})) { while (c.moveToNext()) out.add(s(c)); }
+        java.util.HashMap<Long, S> byId = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall>=?" + (diag ? "" : " AND mode<>2") + " ORDER BY wall,id", new String[]{"" + wall})) { while (c.moveToNext()) { S x = s(c); out.add(x); byId.put(x.id, x); } }
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT sid,pkg,ms FROM sa WHERE sid IN (SELECT id FROM s WHERE wall>=?)", new String[]{"" + wall})) {
+            while (c.moveToNext()) { S x = byId.get(c.getLong(0)); if (x != null) { if (x.apps == null) x.apps = new java.util.HashMap<>(); x.apps.put(c.getString(1), c.getLong(2)); } }
+        }
         return out;
     }
     List<S> between(long a, long b, int mode) {
@@ -77,10 +84,17 @@ final class Db extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT " + COLS + " FROM s WHERE wall BETWEEN ? AND ? AND mode=? ORDER BY wall,id", new String[]{"" + a, "" + b, "" + mode})) { while (c.moveToNext()) out.add(s(c)); }
         return out;
     }
+    void saveApps(long sid, java.util.Map<String, Long> apps) {
+        if (apps == null || apps.isEmpty() || sid <= 0) return;
+        SQLiteDatabase d = getWritableDatabase(); d.beginTransaction();
+        try { for (java.util.Map.Entry<String, Long> e : apps.entrySet()) { ContentValues v = new ContentValues(); v.put("sid", sid); v.put("pkg", e.getKey()); v.put("ms", e.getValue()); d.insert("sa", null, v); } d.setTransactionSuccessful(); }
+        finally { d.endTransaction(); }
+    }
     long count() { try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM s", null)) { return c.moveToFirst() ? c.getLong(0) : 0; } }
     void purge(long now) {
         SQLiteDatabase d = getWritableDatabase();
         d.delete("s", "(mode=2 AND wall<?) OR wall<?", new String[]{"" + (now - 7 * 86400000L), "" + (now - 45 * 86400000L)});
+        d.execSQL("DELETE FROM sa WHERE sid NOT IN (SELECT id FROM s)");
         d.delete("ev", "t<?", new String[]{"" + (now - 120 * 86400000L)});
     }
 

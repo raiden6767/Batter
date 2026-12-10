@@ -14,9 +14,12 @@ final class Insights {
     static final int A_NONE = 0, A_APP = 1, A_USAGE = 2, A_OPT = 3;
 
     /** One discharge interval between two non-diagnostic samples; drop in percentage points of full charge. */
-    static final class Iv { long s0, end; double dtH, drop, on, rateOn = Double.NaN; int hour; String top; long topMs; }
+    static final class Iv { long s0, end; double dtH, drop, on, rateOn = Double.NaN; int hour; String top; long topMs; Map<String, Long> apps; }
     static final class Run { long s0, end; double dtH, drop, rate; }
-    static final class AppA { String pkg; int n; double rate, ratio, hours; }
+    static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
+    static final class Backtest { int n; double mae, bias, naive, skill; }
+    static final class Plan { int hour; double hours, mid, lo, hi; }
+    static final class Trend { double pctPer30d; int n; double cycles; }
     static final class Rec { String key, pkg, title, evidence, conf, risk; int action; }
     static final class Eta { double h, lo, hi; String conf; }
     static final class Anom { Run run; double med, z, floor; int n; boolean flag; String state; }
@@ -32,17 +35,23 @@ final class Insights {
         int gaps48; double gapHours48; double onToday = Double.NaN; Db.Sess sess;
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
+        double[][] boot = new double[0][]; Backtest back; Analytics.Change change; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
             if (Double.isNaN(fit.on) || Double.isNaN(fit.off) || hours < learnNeed) return null;
             Calendar c = Calendar.getInstance();
-            double u = hours < 12 ? 0.5 : hours < 48 ? 0.3 : 0.18; // range widens when there is less data (heuristic, not a confidence interval)
+            int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
             Eta e = new Eta();
-            e.h = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
-            e.lo = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1 + u);
-            e.hi = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1 - u);
-            e.conf = hours < 12 ? "low" : hours < 48 ? "medium" : "high";
+            e.h = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1);
+            if (boot.length >= 20) { // range = 10th..90th percentile of runtimes over day-block bootstrap fits
+                double[] t = new double[boot.length];
+                for (int i = 0; i < t.length; i++) t[i] = Analytics.runtime(level, boot[i][0], boot[i][1], f24, fallbackOn, hr, mi, 1);
+                e.lo = Analytics.quantile(t, 0.1); e.hi = Analytics.quantile(t, 0.9);
+            } else { double u = hours < 12 ? 0.5 : 0.3; e.lo = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1 + u); e.hi = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1 - u); }
+            e.lo = Math.min(e.lo, e.h); e.hi = Math.max(e.hi, e.h);
+            double w = (e.hi - e.lo) / Math.max(e.h, 1e-9);
+            e.conf = hours < 12 || boot.length < 20 ? "low" : w < 0.25 ? "high" : w < 0.5 ? "medium" : "low";
             return e;
         }
     }
@@ -58,13 +67,14 @@ final class Insights {
 
     static List<Iv> intervals(List<Db.S> ss, double cap, Units u) {
         List<Iv> out = new ArrayList<>();
-        Db.S an = null, prev = null; double accOn = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>();
+        Db.S an = null, prev = null; double accOn = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
         for (Db.S b : ss) {
-            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; prev = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); continue; }
+            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; prev = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
             boolean adj = b.dt != Db.NA && b.dt == b.el - prev.el;
             if (!adj) ctx = false; // a (removed) diagnostic row sat in between: its screen context is unknown, so don't guess it
             if (b.on != Db.NA && adj) accOn += b.on; else onOk = false;
             if (adj && b.top != null && b.topMs != Db.NA) top.merge(b.top, b.topMs, Long::sum);
+            if (adj && b.apps != null) for (Map.Entry<String, Long> x : b.apps.entrySet()) tot.merge(x.getKey(), x.getValue(), Long::sum);
             plug |= b.plug != 0; prev = b;
             long span = b.el - an.el;
             if (span < 10 * 60000L) continue; // long enough to carry attribution evidence (8 min) even at Reliable-mode cadence
@@ -74,12 +84,13 @@ final class Insights {
                     Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.dtH = dtH; v.drop = drop;
                     v.on = onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0;
                     Calendar c = Calendar.getInstance(); c.setTimeInMillis(b.wall); v.hour = c.get(Calendar.HOUR_OF_DAY);
+                    if (onOk) v.apps = new HashMap<>(tot);
                     for (Map.Entry<String, Long> x : top.entrySet()) if (v.top == null || x.getValue() > v.topMs) { v.top = x.getKey(); v.topMs = x.getValue(); }
                     if (v.top != null && !(onOk && v.topMs >= 0.7 * accOn && v.topMs >= 8 * 60000L)) v.top = null; // only when one app clearly dominated screen time
                     out.add(v);
                 }
             }
-            an = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear();
+            an = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear();
         }
         return out;
     }
@@ -115,6 +126,11 @@ final class Insights {
             sOn[v.hour] += v.on * v.dtH; sT[v.hour] += v.dtH; totOn += v.on * v.dtH; tot += v.dtH;
         }
         r.fit = Analytics.fit(arr(d), arr(on), arr(off)); r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot);
+        int[] blk = new int[d.size()]; long d0 = Long.MAX_VALUE; List<Long> dayOf = new ArrayList<>();
+        for (Iv v : r.ivs) if (v.end >= now - 14 * DAY) { long dd = v.end / DAY; dayOf.add(dd); d0 = Math.min(d0, dd); }
+        TreeSet<Long> days = new TreeSet<>(dayOf); r.daysOfData = days.size();
+        for (int i = 0; i < blk.length; i++) blk[i] = days.headSet(dayOf.get(i)).size();
+        r.boot = Analytics.bootstrap(arr(d), arr(on), arr(off), blk, 80, 7);
         r.fallbackOn = tot > 0 ? totOn / tot : 0.2;
         for (int h = 0; h < 24; h++) r.f24[h] = sT[h] >= 1 ? sOn[h] / sT[h] : Double.NaN;
         for (Iv v : r.ivs) if (v.on >= 0.5 && v.dtH * v.on > 0.05) v.rateOn = Math.max(0, (v.drop - (Double.isNaN(r.fit.off) ? 0 : r.fit.off) * v.dtH * (1 - v.on)) / (v.dtH * v.on));
@@ -135,7 +151,74 @@ final class Insights {
         r.postUpdateWindow = osEpoch > 0 && now - osEpoch < 7 * DAY;
         r.anom = anomaly(r.runs, now, osEpoch > 0 && now - osEpoch < 3 * DAY);
         postUpdate(osEpoch, r);
+        if (r.runs.size() >= 12) { double[] rr = new double[r.runs.size()]; for (int i = 0; i < rr.length; i++) rr[i] = r.runs.get(i).rate; r.change = Analytics.cusum(rr, 8); }
+        r.back = backtest(r.ivs);
+        r.apps = appRates(r.ivs, now, r.fit.on);
         return r;
+    }
+
+    /** Rolling-origin check: for each ~3 h window, fit only on earlier data, predict the drop, compare with what happened and with a flat-rate guess. */
+    static Backtest backtest(List<Iv> ivs) {
+        List<Double> err = new ArrayList<>(), nv = new ArrayList<>(); int i = 0;
+        while (i < ivs.size()) {
+            int j = i; double h = 0, act = 0; while (j < ivs.size() && h < 3 && (j == i || ivs.get(j).s0 == ivs.get(j - 1).end)) { h += ivs.get(j).dtH; act += ivs.get(j).drop; j++; }
+            if (h >= 2.5 && j - 1 < ivs.size()) {
+                long t0 = ivs.get(i).s0; List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>();
+                double[] sOn = new double[24], sT = new double[24]; double tOn = 0, tT = 0, pd = 0;
+                for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 14 * DAY) { d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); sOn[v.hour] += v.on * v.dtH; sT[v.hour] += v.dtH; tOn += v.on * v.dtH; tT += v.dtH; pd += v.drop; }
+                if (tT >= 12) {
+                    Analytics.Fit f = Analytics.fit(arr(d), arr(on), arr(off));
+                    if (!Double.isNaN(f.on) && !Double.isNaN(f.off)) {
+                        double pred = 0;
+                        for (int k = i; k < j; k++) { Iv v = ivs.get(k); double fr = sT[v.hour] >= 1 ? sOn[v.hour] / sT[v.hour] : tOn / tT; pred += v.dtH * (fr * f.on + (1 - fr) * f.off); }
+                        err.add(pred - act); nv.add(pd / tT * h - act);
+                    }
+                }
+            }
+            i = Math.max(j, i + 1);
+        }
+        if (err.size() < 5) return null;
+        Backtest b = new Backtest(); b.n = err.size(); double a = 0, c = 0, m = 0;
+        for (int k = 0; k < b.n; k++) { a += Math.abs(err.get(k)); c += Math.abs(nv.get(k)); m += err.get(k); }
+        b.mae = a / b.n; b.naive = c / b.n; b.bias = m / b.n; b.skill = b.naive > 1e-9 ? 1 - b.mae / b.naive : 0; return b;
+    }
+
+    /**
+     * Multi-app attribution: all intervals fitted together as drain = off·h_off + other·h_other + Σ app·h_app (non-negative ridge),
+     * so an app is not blamed for time spent with others. Range from a day-block bootstrap.
+     */
+    static List<AppA> appRates(List<Iv> ivs, long now, double typical) {
+        List<Iv> use = new ArrayList<>(); HashMap<String, double[]> st = new HashMap<>(); // pkg -> {hours, intervals}
+        for (Iv v : ivs) if (v.end >= now - 21 * DAY && v.apps != null && !Double.isNaN(v.on)) {
+            use.add(v); for (Map.Entry<String, Long> x : v.apps.entrySet()) { double[] q = st.computeIfAbsent(x.getKey(), k -> new double[2]); q[0] += x.getValue() / 3.6e6; q[1]++; }
+        }
+        List<String> pk = new ArrayList<>(); for (Map.Entry<String, double[]> e : st.entrySet()) if (e.getValue()[0] >= 1 && e.getValue()[1] >= 4) pk.add(e.getKey());
+        pk.sort((a, b) -> Double.compare(st.get(b)[0], st.get(a)[0])); if (pk.size() > 12) pk = pk.subList(0, 12);
+        List<AppA> out = new ArrayList<>(); int n = use.size(), p = pk.size() + 2;
+        if (pk.isEmpty() || n < 12) return out;
+        double[][] cols = new double[p][n]; double[] y = new double[n]; TreeSet<Long> dset = new TreeSet<>(); int[] day = new int[n];
+        for (int i = 0; i < n; i++) {
+            Iv v = use.get(i); y[i] = v.drop; cols[0][i] = v.dtH * (1 - v.on); double known = 0;
+            for (int k = 0; k < pk.size(); k++) { Long ms = v.apps.get(pk.get(k)); double h = ms == null ? 0 : ms / 3.6e6; cols[k + 2][i] = h; known += h; }
+            cols[1][i] = Math.max(0, v.dtH * v.on - known); dset.add(v.end / DAY);
+        }
+        List<Long> dl = new ArrayList<>(dset); for (int i = 0; i < n; i++) day[i] = dl.indexOf(use.get(i).end / DAY);
+        double[] lam = new double[p]; double[] one = new double[n]; Arrays.fill(one, 1);
+        for (int j = 2; j < p; j++) { double c = 0; for (int i = 0; i < n; i++) c += cols[j][i] * cols[j][i]; lam[j] = 0.05 * c; }
+        double[] x = Analytics.nnls(cols, y, one, lam, 200);
+        int m = dl.size(); double[][] bs = new double[m >= 3 ? 60 : 0][]; Random rnd = new Random(11);
+        for (int d = 0; d < bs.length; d++) {
+            double[] cb = new double[m]; for (int j = 0; j < m; j++) cb[rnd.nextInt(m)]++;
+            double[] w = new double[n]; for (int i = 0; i < n; i++) w[i] = cb[day[i]];
+            bs[d] = Analytics.nnls(cols, y, w, lam, 100);
+        }
+        for (int k = 0; k < pk.size(); k++) {
+            AppA a = new AppA(); a.pkg = pk.get(k); a.rate = x[k + 2]; a.hours = st.get(a.pkg)[0]; a.n = (int) st.get(a.pkg)[1];
+            if (bs.length >= 20) { double[] q = new double[bs.length]; for (int d = 0; d < q.length; d++) q[d] = bs[d][k + 2]; a.lo = Analytics.quantile(q, 0.1); a.hi = Analytics.quantile(q, 0.9); } else { a.lo = Double.NaN; a.hi = Double.NaN; }
+            a.ratio = Double.isNaN(typical) || typical <= 0 ? Double.NaN : a.rate / typical; out.add(a);
+        }
+        out.sort((a, b) -> Double.compare(b.rate, a.rate));
+        return out;
     }
 
     static Report build(Context ctx) {
@@ -154,6 +237,16 @@ final class Insights {
         }
         if (ce.size() > 20) ce = ce.subList(ce.size() - 20, ce.size());
         r.cap = Analytics.capacity(arr(ce)); r.rated = ratedCapacity(ctx);
+        List<Double> tx = new ArrayList<>(), ty = new ArrayList<>();
+        for (Db.Sess s : ses) {
+            double dl = s.l1 - s.l0, c0 = u.mAh(s.c0), c1 = u.mAh(s.c1);
+            if (Math.abs(dl) < 25 || Double.isNaN(c0) || Double.isNaN(c1) || (s.tmax != Db.NA && s.tmax > 450)) continue;
+            double est = (c1 - c0) / dl * 100; if (est > 800 && est < 12000) { tx.add(s.t1 / (double) DAY); ty.add(est); }
+        }
+        if (tx.size() >= 6 && tx.get(tx.size() - 1) - tx.get(0) >= 21) {
+            Trend t = new Trend(); t.n = tx.size(); t.pctPer30d = Analytics.theilSen(arr(tx), arr(ty)) * 30 / Analytics.median(arr(ty)) * 100; r.trend = t;
+        }
+        for (Iv v : r.ivs) if (v.end >= now - 30 * DAY) r.cycles += v.drop / 100;
         habits(r, ses, now);
         r.sess = db.lastSess();
         if (r.sess != null && r.last != null) { r.sinceDrop = r.sess.l0 - r.last.lvl; r.sinceHours = (r.last.wall - r.sess.t0) / 3.6e6; }
@@ -168,10 +261,23 @@ final class Insights {
         if (any) r.onToday = onMs / 3.6e6;
         for (Db.Ev e : db.events(now - 2 * DAY, "gap", 200)) { r.gaps48++; r.gapHours48 += e.dur / 3.6e6; }
 
-        apps(ctx, r, db);
         recommend(ctx, r, db);
         outcomes(r, db, now);
+        plan(r);
         return r;
+    }
+
+    /** Predicted level at the user's usual plug-in hour, with bootstrap range. Needs a clear habit (>= 3 charges, >= 35% at that hour). */
+    static void plan(Report r) {
+        Habits h = r.habits;
+        if (r.last == null || h.hour < 0 || h.n < 3 || h.hourShare < 0.35 * h.n || Double.isNaN(r.fit.on) || Double.isNaN(r.fit.off) || r.hours < r.learnNeed) return;
+        Calendar c = Calendar.getInstance(); double nowH = c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) / 60.0;
+        double dh = h.hour - nowH; if (dh <= 0.25) dh += 24; if (dh > 20) return;
+        int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
+        Plan p = new Plan(); p.hour = h.hour; p.hours = dh; p.mid = Analytics.levelAfter(r.last.lvl, r.fit.on, r.fit.off, r.f24, r.fallbackOn, hr, mi, dh, 1);
+        p.lo = p.hi = p.mid;
+        if (r.boot.length >= 20) { double[] t = new double[r.boot.length]; for (int i = 0; i < t.length; i++) t[i] = Analytics.levelAfter(r.last.lvl, r.boot[i][0], r.boot[i][1], r.f24, r.fallbackOn, hr, mi, dh, 1); p.lo = Math.min(p.mid, Analytics.quantile(t, 0.1)); p.hi = Math.max(p.mid, Analytics.quantile(t, 0.9)); }
+        r.plan = p;
     }
 
     static Anom anomaly(List<Run> runs, long now, boolean suppressed) {
@@ -214,21 +320,6 @@ final class Insights {
         h.hour = best; h.hourShare = hist[best];
     }
 
-    private static void apps(Context ctx, Report r, Db db) {
-        HashMap<String, List<Double>> m = new HashMap<>(); HashMap<String, Double> hrs = new HashMap<>();
-        for (Iv v : r.ivs) if (v.top != null && !Double.isNaN(v.rateOn) && v.end >= System.currentTimeMillis() - 30 * DAY) {
-            m.computeIfAbsent(v.top, k -> new ArrayList<>()).add(v.rateOn); hrs.merge(v.top, v.topMs / 3.6e6, Double::sum);
-        }
-        List<Double> all = new ArrayList<>(); for (Iv v : r.ivs) if (!Double.isNaN(v.rateOn)) all.add(v.rateOn);
-        double typical = !Double.isNaN(r.fit.on) ? r.fit.on : (all.isEmpty() ? Double.NaN : Analytics.median(arr(all)));
-        for (Map.Entry<String, List<Double>> e : m.entrySet()) {
-            if (e.getValue().size() < 4) continue;
-            AppA a = new AppA(); a.pkg = e.getKey(); a.n = e.getValue().size(); a.rate = Analytics.median(arr(e.getValue())); a.hours = hrs.get(a.pkg);
-            a.ratio = Double.isNaN(typical) || typical <= 0 ? Double.NaN : a.rate / typical; r.apps.add(a);
-        }
-        r.apps.sort((x, y) -> Double.compare(y.rate, x.rate));
-    }
-
     private static void recommend(Context ctx, Report r, Db db) {
         Set<String> imp = db.important(); long now = r.now;
         Set<String> hidden = new HashSet<>(); Set<String> acted = new HashSet<>();
@@ -263,10 +354,10 @@ final class Insights {
         }
         int n = 0;
         for (AppA x : r.apps) {
-            if (n >= 2 || Double.isNaN(x.ratio) || x.ratio < 1.4 || x.n < 5 || hidden.contains("app:" + x.pkg) || acted.contains("app:" + x.pkg)) continue;
+            if (n >= 2 || Double.isNaN(x.ratio) || x.ratio < 1.4 || Double.isNaN(x.lo) || x.lo < 1.1 * r.fit.on || x.n < 5 || x.hours < 1.5 || hidden.contains("app:" + x.pkg) || acted.contains("app:" + x.pkg)) continue;
             Rec c = new Rec(); c.key = "app:" + x.pkg; c.pkg = x.pkg; c.title = Usage.label(ctx, x.pkg) + " is associated with above-typical drain while in use"; c.action = A_APP;
-            c.conf = x.n >= 10 && x.ratio >= 1.8 ? "medium" : "low";
-            c.evidence = String.format(Locale.US, "While it was the dominant foreground app (%d intervals, %.1f h), drain averaged %.1f %%/h of full charge versus %.1f %%/h for your typical screen-on time (%.1f×). This is an association, not proof the app is the cause.", x.n, x.hours, x.rate, r.fit.on, x.ratio);
+            c.conf = x.n >= 10 && x.ratio >= 1.8 && x.lo >= 1.4 * r.fit.on ? "medium" : "low";
+            c.evidence = String.format(Locale.US, "Fitting all your apps together, time in this one (%d intervals, %.1f h) costs about %.1f %%/h of full charge (range %.1f–%.1f) versus %.1f %%/h for typical screen-on time (%.1f×). Statistical association, not proof the app is the cause.", x.n, x.hours, x.rate, x.lo, x.hi, r.fit.on, x.ratio);
             c.risk = imp.contains(x.pkg) ? "You marked this app important, so no restriction is suggested. Foreground-heavy apps (video, games, maps) naturally use more power."
                     : "Restricting background activity will not reduce drain while you are actively using the app. Foreground-heavy apps (video, games, maps) naturally use more power; brightness and refresh rate matter more.";
             r.recs.add(c); n++;

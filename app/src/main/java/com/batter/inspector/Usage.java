@@ -37,7 +37,7 @@ final class Usage {
         try { PackageManager pm = c.getPackageManager(); return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(); } catch (Exception e) { return pkg; }
     }
 
-    static final class Iv { long on = Db.NA, topMs = Db.NA; String top; }
+    static final class Iv { long on = Db.NA, topMs = Db.NA; String top; Map<String, Long> apps = new HashMap<>(); }
 
     /** Screen-on time and dominant foreground app between two wall-clock instants. Null if the events can't be read. */
     static Iv interval(Context c, long from, long to, boolean scrAtStart) {
@@ -68,8 +68,11 @@ final class Usage {
             if (scr) for (Map.Entry<String, Long> x : start.entrySet()) if (x.getValue() > fgS && !ignored(c, x.getKey())) { fg = x.getKey(); fgS = x.getValue(); }
             P.put(c, "fg", fg); P.put(c, "fgT", to);
             if (scr || !start.isEmpty()) close(start, tot, to);
-            for (Map.Entry<String, Long> x : tot.entrySet())
-                if (!ignored(c, x.getKey()) && (r.top == null || x.getValue() > r.topMs)) { r.top = x.getKey(); r.topMs = x.getValue(); }
+            List<Map.Entry<String, Long>> ranked = new ArrayList<>();
+            for (Map.Entry<String, Long> x : tot.entrySet()) if (!ignored(c, x.getKey()) && x.getValue() >= 30000) ranked.add(x);
+            ranked.sort((p, q) -> Long.compare(q.getValue(), p.getValue()));
+            for (int i = 0; i < ranked.size() && i < 5; i++) r.apps.put(ranked.get(i).getKey(), ranked.get(i).getValue());
+            if (!ranked.isEmpty()) { r.top = ranked.get(0).getKey(); r.topMs = ranked.get(0).getValue(); }
             return r;
         } catch (Exception ex) { return null; }
     }

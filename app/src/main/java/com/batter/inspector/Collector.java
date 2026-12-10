@@ -60,10 +60,11 @@ final class Collector {
                 db.event("gap", prev.wall, gap, s.dt == Db.NA ? "Device restarted" : "No sample for " + gap / 60000 + " min (Doze, battery restrictions or app not running)");
             if (s.dt != Db.NA && Usage.has(ctx) && Math.abs((wall - prev.wall) - s.dt) < 120000) {
                 Usage.Iv u = Usage.interval(ctx, prev.wall, wall, prev.scr == 1);
-                if (u != null) { s.on = u.on; s.top = u.top; s.topMs = u.topMs; }
+                if (u != null) { s.on = u.on; s.top = u.top; s.topMs = u.topMs; s.apps = u.apps; }
             }
         }
         db.insert(s);
+        db.saveApps(s.id, s.apps);
         track(db, s, prev);
         checkBuild(ctx, db, wall);
 
