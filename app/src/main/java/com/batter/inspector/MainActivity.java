@@ -145,7 +145,7 @@ public class MainActivity extends Activity {
             Insights.Eta e = rep == null ? null : rep.eta(lvl);
             if (e != null) {
                 tRun.setText("≈ " + Ui.dur(e.h) + " left");
-                tRunSub.setText(String.format(Locale.US, "Likely %s–%s · confidence %s · from your own usage rhythm", Ui.dur(e.lo), Ui.dur(e.hi), e.conf));
+                tRunSub.setText(String.format(Locale.US, "Likely %s–%s (80%%, %s) · confidence %s · from your own rhythm", Ui.dur(e.lo), Ui.dur(e.hi), e.basis, e.conf));
             } else if (!Double.isNaN(mA) && mA < -5 && !Double.isNaN(mAh)) {
                 tRun.setText("≈ " + Ui.dur(mAh / -mA) + " at this draw");
                 tRunSub.setText("Instant estimate from live current (low confidence). Batter is still learning your pattern.");
@@ -324,7 +324,33 @@ public class MainActivity extends Activity {
         small(c, "Data: " + r.nSamples + " samples · " + r.ivs.size() + " usable intervals · " + String.format(Locale.US, "%.1f", r.hours) + " h of discharge in the last 14 days");
         c = card("Self-check");
         if (r.back == null) small(c, "Batter tests its own predictions against what actually happened once there are about 5 comparable 3-hour windows.");
-        else line(c, String.format(Locale.US, "Over %d past 3-hour windows, predicting from earlier data only, the typical error was %.1f points of battery (bias %+.1f). A flat-rate guess would be off by %.1f; the model is %s.", r.back.n, r.back.mae, r.back.bias, r.back.naive, r.back.skill > 0.05 ? String.format(Locale.US, "%.0f%% better", r.back.skill * 100) : "not clearly better yet"), Ui.TXT);
+        else {
+            line(c, String.format(Locale.US, "Over %d past 3-hour windows (each predicted only from earlier data) the typical error was %.1f battery points, bias %+.1f. A flat-rate guess is off by %.1f, so the model is %s.", r.back.n, r.back.mae3, r.back.bias, r.back.naive, r.back.skill > 0.05 ? String.format(Locale.US, "%.0f%% better", r.back.skill * 100) : "not clearly better yet"), Ui.TXT);
+            small(c, String.format(Locale.US, "What each ingredient buys (error in points): flat rate %.1f → on/off split %.1f → + hour-of-day rhythm %.1f → + weekday/weekend %.1f.", r.back.mae[0], r.back.mae[1], r.back.mae[2], r.back.mae[3]));
+            if (!Double.isNaN(r.back.qHi) && r.back.nT >= 10) small(c, String.format(Locale.US, "The runtime range is calibrated on %d of your own past forecasts: the real time to drain was within %+.0f%% … %+.0f%% of predicted 80%% of the time. On the newest %d forecasts, held out from that calibration, it held %s.", r.back.nT, r.back.qLo * 100, r.back.qHi * 100, r.back.nTest, Double.isNaN(r.back.cover) ? "not enough data to check" : String.format(Locale.US, "%.0f%% of the time", r.back.cover * 100)));
+            else small(c, "The runtime range uses a bootstrap until about 10 comparable forecasts exist; then it is calibrated on your own forecast errors.");
+        }
+        Insights.Bright br = r.bright;
+        if (br != null) {
+            c = card("Brightness");
+            if (br.ok) {
+                line(c, String.format(Locale.US, "Screen brightness costs about %.1f–%.1f %%/h from dim to full.", br.lo, br.hi), Ui.TXT);
+                if (br.savePerH > 0.2) small(c, String.format(Locale.US, "You usually run at about %.0f%%. Dropping to 30%% would save at least %.1f %%/h while the screen is on.", br.med * 100, br.savePerH));
+                small(c, "Fitted jointly with everything else, with a range from resampled days. Uses the manual brightness setting; it cannot see adaptive brightness.");
+            } else small(c, br.why == null ? "Collecting data." : br.why);
+        }
+        if (r.res != null && r.res.n >= 5) {
+            c = card("Battery resistance");
+            line(c, String.format(Locale.US, "≈ %.0f mΩ effective DC resistance (middle half %.0f mΩ wide, %d measurements)", r.res.mOhm, r.res.iqr, r.res.n), Ui.TXT);
+            small(c, "From the voltage jump when current changes sharply at the same charge level (mostly plugging in and unplugging). A rising trend is an ageing signal that does not depend on capacity; the number itself includes charger and chemistry effects.");
+            if (!Double.isNaN(r.res.trend30)) small(c, String.format(Locale.US, "Trend: %+.0f mΩ per 30 days over %d days.", r.res.trend30, r.res.days));
+        }
+        if (r.therm != null && !Double.isNaN(r.therm.tau)) {
+            c = card("Thermal behaviour");
+            line(c, String.format(Locale.US, "Battery temperature settles with a time constant of ≈ %.0f min (±%.0f).", r.therm.tau, r.therm.seTau), Ui.TXT);
+            if (r.therm.hasGain) small(c, String.format(Locale.US, "Heats ≈ %.1f °C per watt above its surroundings%s.", r.therm.gain, Double.isNaN(r.chargeW) ? "" : String.format(Locale.US, "; at your usual charging power (%.0f W) that is ≈ +%.0f °C", r.chargeW, r.therm.gain * r.chargeW)));
+            small(c, "Fitted from diagnostic sessions only (first-order model dT/dt = c − kT + hP).");
+        } else if (r.therm != null) small(card("Thermal behaviour"), "Run a 30–60 minute diagnostic with some load to measure how fast your battery heats and cools.");
         if (r.recs.isEmpty()) { c = card("Recommendations"); line(c, "Nothing deserves attention right now. Batter stays quiet until the evidence supports a suggestion.", Ui.TXT); }
         for (Insights.Rec x : r.recs) recCard(x, r);
         if (!r.outcomes.isEmpty()) { c = card("Outcomes of changes you made"); for (String s : r.outcomes) line(c, s, Ui.TXT); }
@@ -428,7 +454,7 @@ public class MainActivity extends Activity {
 
         c = card("Your data");
         line(c, "Everything stays on this phone. Batter has no internet permission, no accounts and no analytics. Raw samples are kept 45 days (diagnostics 7 days); sessions and your choices are kept until you reset.", Ui.TXT);
-        Ui.btnIn(this, c, "Export last 7 days (CSV)", this::export);
+        Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
         Ui.btnIn(this, c, "Reset all Batter data…", () -> new AlertDialog.Builder(this).setTitle("Reset everything?").setMessage("Deletes all samples, sessions, learned profiles, decisions and settings, and restarts learning from zero.")
                 .setPositiveButton("Reset", (d, w) -> Collector.IO.execute(() -> {
                     MonitorService.stop(this); Db.reset(this); P.sp(this).edit().clear().apply(); P.put(this, "since", System.currentTimeMillis());
@@ -456,13 +482,14 @@ public class MainActivity extends Activity {
 
     void export() {
         bg(() -> {
-            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode\n");
+            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode,elapsed_ms,boot,dt_ms,on_ms,top,top_ms,brightness\n");
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
-            for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 7 * 86400000L, true)) {
+            for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) {
                 double mA = u.mA(s.cur), mAh = u.mAh(s.chg);
                 sb.append(f.format(new Date(s.wall))).append(',').append(String.format(Locale.US, "%.1f", s.lvl)).append(',').append(s.temp == Db.NA ? "" : String.format(Locale.US, "%.1f", s.temp / 10.0)).append(',')
                   .append(s.volt == Db.NA ? "" : String.format(Locale.US, "%.3f", s.volt / 1000.0)).append(',').append(Double.isNaN(mA) ? "" : String.format(Locale.US, "%.0f", mA)).append(',').append(Double.isNaN(mAh) ? "" : String.format(Locale.US, "%.0f", mAh))
-                  .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append('\n');
+                  .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append(',').append(s.el).append(',').append(s.boot).append(',').append(s.dt == Db.NA ? "" : s.dt).append(',').append(s.on == Db.NA ? "" : s.on)
+                  .append(',').append(s.top == null ? "" : s.top).append(',').append(s.topMs == Db.NA ? "" : s.topMs).append(',').append(s.br == Db.NA ? "" : s.br).append('\n');
             }
             return sb.toString();
         }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter export").putExtra(Intent.EXTRA_TEXT, csv), "Export")));

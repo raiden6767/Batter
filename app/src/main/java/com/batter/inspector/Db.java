@@ -21,13 +21,13 @@ final class Db extends SQLiteOpenHelper {
         if (inst != null) { inst.close(); inst = null; }
         c.getApplicationContext().deleteDatabase(FILE);
     }
-    private Db(Context c) { super(c, FILE, null, 2); }
+    private Db(Context c) { super(c, FILE, null, 3); }
 
     @Override public void onConfigure(SQLiteDatabase d) { setWriteAheadLoggingEnabled(true); }
     @Override public void onCreate(SQLiteDatabase d) {
         // s: one battery observation. wall = calendar time, el = monotonic (elapsedRealtime), boot = boot count.
         // dt = monotonic ms since previous sample (same boot only). on/top* = screen-on ms and dominant foreground app in (prev,this].
-        d.execSQL("CREATE TABLE s(id INTEGER PRIMARY KEY,wall INTEGER,el INTEGER,boot INTEGER,mode INTEGER,lvl REAL,volt INTEGER,temp INTEGER,cur INTEGER,chg INTEGER,status INTEGER,plug INTEGER,scr INTEGER,dt INTEGER,on_ms INTEGER,top TEXT,top_ms INTEGER)");
+        d.execSQL("CREATE TABLE s(id INTEGER PRIMARY KEY,wall INTEGER,el INTEGER,boot INTEGER,mode INTEGER,lvl REAL,volt INTEGER,temp INTEGER,cur INTEGER,chg INTEGER,status INTEGER,plug INTEGER,scr INTEGER,dt INTEGER,on_ms INTEGER,top TEXT,top_ms INTEGER,br INTEGER)");
         d.execSQL("CREATE INDEX s_wall ON s(wall)");
         // sess: charging (type 1) / discharging (type 0) sessions, kept long after raw samples are purged.
         d.execSQL("CREATE TABLE sess(id INTEGER PRIMARY KEY,type INTEGER,t0 INTEGER,t1 INTEGER,e0 INTEGER,e1 INTEGER,boot INTEGER,l0 REAL,l1 REAL,c0 INTEGER,c1 INTEGER,tmin INTEGER,tmax INTEGER,peak INTEGER,src INTEGER,gaps INTEGER,n INTEGER,hi_ms INTEGER)");
@@ -36,21 +36,21 @@ final class Db extends SQLiteOpenHelper {
         createApps(d);
         d.execSQL("CREATE TABLE rec(id INTEGER PRIMARY KEY,k TEXT,pkg TEXT,title TEXT,t INTEGER,dec INTEGER,base REAL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { if (o < 2) createApps(d); }
+    @Override public void onUpgrade(SQLiteDatabase d, int o, int n) { if (o < 2) createApps(d); if (o < 3) d.execSQL("ALTER TABLE s ADD COLUMN br INTEGER"); }
     // sa: foreground ms per app inside the interval that ended at sample sid (top 5), for the multi-app regression.
     private static void createApps(SQLiteDatabase d) { d.execSQL("CREATE TABLE IF NOT EXISTS sa(sid INTEGER,pkg TEXT,ms INTEGER)"); d.execSQL("CREATE INDEX IF NOT EXISTS sa_sid ON sa(sid)"); }
 
     // ---------- samples ----------
     static final class S {
-        long id, wall, el, boot, dt = NA, on = NA, topMs = NA, volt = NA, temp = NA, cur = NA, chg = NA;
+        long id, wall, el, boot, dt = NA, on = NA, topMs = NA, volt = NA, temp = NA, cur = NA, chg = NA, br = NA; // br: manual screen-brightness setting (NA when adaptive/unknown)
         int mode, status, plug, scr; double lvl; String top; java.util.Map<String, Long> apps;
     }
-    private static final String COLS = "id,wall,el,boot,mode,lvl,volt,temp,cur,chg,status,plug,scr,dt,on_ms,top,top_ms";
+    private static final String COLS = "id,wall,el,boot,mode,lvl,volt,temp,cur,chg,status,plug,scr,dt,on_ms,top,top_ms,br";
     private static long L(Cursor c, int i) { return c.isNull(i) ? NA : c.getLong(i); }
     private static S s(Cursor c) {
         S s = new S(); s.id = c.getLong(0); s.wall = c.getLong(1); s.el = c.getLong(2); s.boot = c.getLong(3); s.mode = c.getInt(4); s.lvl = c.getDouble(5);
         s.volt = L(c, 6); s.temp = L(c, 7); s.cur = L(c, 8); s.chg = L(c, 9); s.status = c.getInt(10); s.plug = c.getInt(11); s.scr = c.getInt(12);
-        s.dt = L(c, 13); s.on = L(c, 14); s.top = c.isNull(15) ? null : c.getString(15); s.topMs = L(c, 16); return s;
+        s.dt = L(c, 13); s.on = L(c, 14); s.top = c.isNull(15) ? null : c.getString(15); s.topMs = L(c, 16); s.br = L(c, 17); return s;
     }
     private static void put(ContentValues v, String k, long x) { if (x == NA) v.putNull(k); else v.put(k, x); }
 
@@ -59,7 +59,7 @@ final class Db extends SQLiteOpenHelper {
         v.put("wall", s.wall); v.put("el", s.el); v.put("boot", s.boot); v.put("mode", s.mode); v.put("lvl", s.lvl);
         put(v, "volt", s.volt); put(v, "temp", s.temp); put(v, "cur", s.cur); put(v, "chg", s.chg);
         v.put("status", s.status); v.put("plug", s.plug); v.put("scr", s.scr);
-        put(v, "dt", s.dt); put(v, "on_ms", s.on); if (s.top == null) v.putNull("top"); else v.put("top", s.top); put(v, "top_ms", s.topMs);
+        put(v, "dt", s.dt); put(v, "on_ms", s.on); if (s.top == null) v.putNull("top"); else v.put("top", s.top); put(v, "top_ms", s.topMs); put(v, "br", s.br);
         s.id = getWritableDatabase().insert("s", null, v);
     }
     /** Newest first. */

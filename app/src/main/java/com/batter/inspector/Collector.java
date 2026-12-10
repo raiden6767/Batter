@@ -51,6 +51,12 @@ final class Collector {
         int cc = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER); s.chg = cc == Integer.MIN_VALUE || cc <= 0 ? Db.NA : cc;
         s.scr = ctx.getSystemService(PowerManager.class).isInteractive() ? 1 : 0;
         learn(ctx, s.cur, s.chg, s.status, s.plug, true);
+        if (s.scr == 1) { // brightness only means something with the screen on, and only when set by hand (adaptive mode doesn't update the setting)
+            try {
+                android.content.ContentResolver cr2 = ctx.getContentResolver();
+                if (Settings.System.getInt(cr2, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 0) { int br = Settings.System.getInt(cr2, Settings.System.SCREEN_BRIGHTNESS, -1); if (br >= 0) { s.br = br; P.max(ctx, "brMax", br); } }
+            } catch (Exception ignored) { }
+        }
 
         s.dt = prev != null && prev.boot == s.boot && el >= prev.el ? el - prev.el : Db.NA;
         if (mode != DIAG && prev != null) {
@@ -111,6 +117,17 @@ final class Collector {
             else if (a.lvl <= 15) { m = 15; why = "Low battery"; }
             else if (System.currentTimeMillis() - P.l(ctx, "alertT", 0) < 6 * 3600000L) { m = 15; why = "Following up a drain anomaly"; }
             else if (idle) { m = Math.max(base, 60); why = "Stable standby"; }
+            else { // information rule: sample when about 2*s/kappa points of drop are expected (see Analytics.nextDelayMin)
+                String[] rt = P.s(ctx, "rates").split(","), fo = P.s(ctx, "fon").split(",");
+                if (rt.length == 2 && fo.length == 24) {
+                    try {
+                        double on = Double.parseDouble(rt[0]), off = Double.parseDouble(rt[1]), f = Double.parseDouble(fo[java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)]);
+                        double rate = f * on + (1 - f) * off;
+                        m = (int) Math.round(Math.max(15, Math.min(120, Analytics.nextDelayMin(rate, 0.25, 15, 120) * base / 30.0)));
+                        why = String.format(java.util.Locale.US, "Information rule: next sample when ~3 points of drop are expected (about %.1f %%/h now)", rate);
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
         }
         P.put(ctx, "nd", m); P.put(ctx, "ndWhy", why);
         return m;

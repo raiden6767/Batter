@@ -35,6 +35,9 @@ AS-IS and TO-BE are kept separate on purpose (PRD §4.6). "Verified" means a tes
 | Health trend | Theil–Sen capacity trend (needs 6+ sessions over 21+ days) and equivalent full cycles |
 Known limits: the bootstrap is only ~87% calibrated vs the nominal 90% in the synthetic test; app attribution needs Usage access and about a week of use; trend and plan need charging history.
 
+## v2.2 research-grade upgrades (see RESEARCH.md; JVM-tested on synthetic data only)
+Model-driven Kalman/RTS level smoother with variance weights; weekday/weekend rhythm with shrinkage; brightness covariate (schema v3, manual brightness only); conformal-calibrated runtime range with held-out coverage; effective DC resistance + trend; first-order thermal model; information-driven sampling cadence; 30-day CSV export with full fidelity and an offline `ReplayTest`.
+
 ## Not verified on device (be sceptical here)
 - UI layout and rendering on real screens (no emulator available in the build environment).
 - JobScheduler cadence on vivo/other OEM builds; app-standby-bucket throttling of jobs if the app is never opened (use Reliable mode if gaps appear).

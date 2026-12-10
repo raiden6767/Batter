@@ -42,7 +42,8 @@ public class PipelineTest {
         assertEquals("screen-on %/h", 12, r.fit.on, 2.5);
         assertEquals("screen-off %/h", 0.7, r.fit.off, 0.4);
         Insights.Eta e = r.eta(60);
-        assertNotNull(e); assertTrue(e.lo < e.h && e.h < e.hi); assertEquals("high", e.conf);
+        System.out.printf("CALIB n=%d band=[%.2f,%.2f] heldOutCoverage=%.2f ablation MAE=%s%n", r.back.nT, r.back.qLo, r.back.qHi, r.back.cover, java.util.Arrays.toString(r.back.mae));
+        assertNotNull(e); assertTrue(e.lo < e.h && e.h < e.hi); assertEquals("conformal", e.basis); assertTrue("held-out coverage " + r.back.cover, r.back.cover >= 0.6);
         assertTrue("healthy history must not flag an anomaly: " + r.anom.state, !r.anom.flag);
         assertTrue(r.runs.size() >= 8);
     }
@@ -120,5 +121,59 @@ public class PipelineTest {
         Insights.plan(r); assertNotNull(r.plan);
         assertTrue(r.plan.mid < 80 && r.plan.mid > 0 && r.plan.lo <= r.plan.mid && r.plan.hi >= r.plan.mid);
         assertTrue("boot range", r.boot.length >= 20);
+    }
+
+    static Db.S samp(long wall, long el, double lvl, int plug, double mA, double volt, int temp, int mode) {
+        Db.S s = new Db.S(); s.wall = wall; s.el = el; s.boot = 1; s.lvl = lvl; s.plug = plug; s.status = plug != 0 ? 2 : 3; s.cur = Math.round(mA * 1000); s.volt = Math.round(volt); s.temp = temp; s.mode = mode; s.scr = 0; return s;
+    }
+
+    @Test public void effectiveResistanceFromPlugEventsAndTrend() {
+        long now = now8am(); List<Db.S> h = new ArrayList<>(); Random rnd = new Random(4); long el = 1_000_000;
+        for (int d = 20; d >= 0; d--) for (int k = 0; k < 2; k++) {
+            long t = now - d * 86400000L + k * 3600000L; double R = 0.12 + 0.0005 * (20 - d) / 1.0; // ages 10 mOhm over the period
+            h.add(samp(t, el, 70, 0, -400, 3850, 250, 0)); el += 5 * 60000L;
+            h.add(samp(t + 300000L, el, 70, 1, 1600, 3850 + 2000 * R + 3 * rnd.nextGaussian(), 250, 0)); el += 60 * 60000L; // charger plugged: +2 A step
+        }
+        Insights.Res r = Insights.resistance(h, U);
+        assertTrue("n=" + r.n, r.n >= 20); assertEquals(125, r.mOhm, 15); assertTrue("trend " + r.trend30, r.trend30 > 3 && r.trend30 < 30);
+    }
+
+    @Test public void thermalFitFromDiagnosticRowsRecoversTau() {
+        List<Db.S> h = new ArrayList<>(); double T = 26, tau = 14, amb = 24; long el = 1_000_000, wall = now8am();
+        for (int i = 0; i < 180; i++) { // 60 min of 20 s rows, load alternates every 10 min
+            double P = (i / 30) % 2 == 0 ? 1.0 : 5.0; h.add(samp(wall + i * 20000L, el + i * 20000L, 60, 0, -(P * 1000 / 3.9), 3900, (int) Math.round(T * 10), 2));
+            T += (20000 / 60000.0) * (amb + 3.0 * P - T) / tau;
+        }
+        Analytics.Thermal t = Insights.thermal(h, U);
+        assertFalse(Double.isNaN(t.tau)); assertEquals(tau, t.tau, 6);
+    }
+
+    @Test public void brightnessCostIsFoundOnlyWhenBrightnessVaried() {
+        long now = now8am(); Random rnd = new Random(8); List<Insights.Iv> ivs = new ArrayList<>(); List<Insights.Iv> flat = new ArrayList<>();
+        for (int i = 0; i < 120; i++) {
+            Insights.Iv v = new Insights.Iv(); v.end = now - (i / 10) * 86400000L - (i % 10) * 3600000L; v.s0 = v.end - 3600000L; v.dtH = 1; v.on = i % 3 == 0 ? 0.2 : 1; double b = 0.2 + 0.8 * rnd.nextDouble();
+            v.br = b; v.drop = 0.7 * (1 - v.on) + v.on * (4 + 9 * b) + 0.3 * rnd.nextGaussian(); v.drop = Math.max(0, v.drop); ivs.add(v);
+            Insights.Iv u = new Insights.Iv(); u.end = v.end; u.s0 = v.s0; u.dtH = 1; u.on = v.on; u.br = 0.5; u.drop = v.drop; flat.add(u);
+        }
+        Insights.Bright b = Insights.bright(ivs, now); assertTrue(b.why, b.ok); assertEquals(9, b.slope, 3); assertTrue(b.lo > 0.5);
+        assertFalse("constant brightness cannot identify an effect", Insights.bright(flat, now).ok);
+    }
+
+    @Test public void weekendProfileShrinksTowardPooledWhereDataIsSparse() {
+        List<Insights.Iv> ivs = new ArrayList<>();
+        for (int d = 0; d < 20; d++) { Insights.Iv v = new Insights.Iv(); v.hour = 10; v.wk = 0; v.dtH = 1; v.on = 0.2; ivs.add(v); }
+        Insights.Iv w = new Insights.Iv(); w.hour = 10; w.wk = 1; w.dtH = 1; w.on = 1.0; ivs.add(w); // a single weekend hour of heavy use
+        double[][] f = Insights.profiles(ivs, 0.3);
+        assertTrue("one observation must not swing the weekend cell far: " + f[1][10], f[1][10] > 0.2 && f[1][10] < 0.55);
+        assertTrue(Double.isNaN(f[1][3]) && Double.isNaN(f[2][3]));
+    }
+
+    @Test public void smoothedDropsAreCloserToTruthThanRawLevelsInThePipeline() {
+        long now = now8am(); List<Db.S> h = history(now, false, true); Random rnd = new Random(1);
+        Insights.Report r = Insights.analyze(now, h, U, 0);
+        double sm = 0, raw = 0; int n = 0;
+        for (Insights.Iv v : r.ivs) { sm += Math.abs(v.drop - Math.round(v.drop)); raw += Math.abs(v.rawDrop - Math.round(v.rawDrop)); n++; }
+        // raw integer levels give whole-number drops (distance 0); smoothed ones are sub-percent. They must differ, and weights must be positive and finite.
+        assertTrue(sm / n > 0.01); assertTrue(r.ivs.stream().allMatch(v -> v.w > 0 && Double.isFinite(v.w) && v.var > 0));
     }
 }

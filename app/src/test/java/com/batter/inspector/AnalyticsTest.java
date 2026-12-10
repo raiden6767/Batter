@@ -111,4 +111,54 @@ public class AnalyticsTest {
         assertEquals(0, Analytics.levelAfter(80, 10, 1, f, 0.3, 9, 0, t + 0.5, 1), 1e-9);
         assertEquals(80 - 0.3 * 10 * 2 - 0.7 * 1 * 2, Analytics.levelAfter(80, 10, 1, f, 0.3, 9, 0, 2, 1), 1e-6);
     }
+
+    @Test public void modelDrivenSmootherBeatsRawIntegerLevelsAtRecoveringDrops() {
+        java.util.Random rnd = new java.util.Random(5); double rawSq = 0, smSq = 0; int cnt = 0;
+        for (int trial = 0; trial < 40; trial++) {
+            int n = 30; double[] dt = new double[n], rate = new double[n], truth = new double[n], lvl = new double[n], ctr = new double[n];
+            double x = 80 + rnd.nextDouble() * 10;
+            for (int k = 0; k < n; k++) {
+                double r = rnd.nextInt(3) == 0 ? 10 : 0.8; dt[k] = 0.5; rate[k] = r;
+                if (k > 0) x -= r * dt[k] * (1 + 0.12 * rnd.nextGaussian());   // the model is only approximately right
+                truth[k] = x; lvl[k] = Math.round(x); ctr[k] = rnd.nextBoolean() ? x + 0.3 * rnd.nextGaussian() : Double.NaN;
+            }
+            double[][] sm = Analytics.smooth(dt, rate, lvl, ctr, 0.25);
+            for (int k = 1; k < n; k++) { double dTrue = truth[k - 1] - truth[k]; rawSq += sq(lvl[k - 1] - lvl[k] - dTrue); smSq += sq(sm[0][k - 1] - sm[0][k] - dTrue); cnt++; }
+            assertTrue(sm[1][5] > 0 && sm[1][5] < 1.0 / 12);
+        }
+        double raw = Math.sqrt(rawSq / cnt), smo = Math.sqrt(smSq / cnt);
+        System.out.printf("SMOOTH rmse raw %.3f smoothed %.3f%n", raw, smo);
+        assertTrue("smoothed drops must be closer to truth: " + raw + " vs " + smo, smo < 0.85 * raw);
+    }
+    static double sq(double v) { return v * v; }
+
+    @Test public void conformalQuantileAndSamplingRule() {
+        double[] sc = new double[19]; for (int i = 0; i < 19; i++) sc[i] = i + 1;
+        assertEquals(18, Analytics.conformal(sc, 0.1), 0);        // ceil(20*0.9) = 18th smallest
+        assertTrue(Double.isNaN(Analytics.conformal(new double[]{1, 2, 3}, 0.1)));
+        assertEquals(15, Analytics.nextDelayMin(20, 0.25, 15, 120), 0);   // heavy use: sample often
+        assertEquals(120, Analytics.nextDelayMin(0.5, 0.25, 15, 120), 0); // quiet standby: rarely
+        assertTrue(Analytics.nextDelayMin(4, 0.25, 15, 120) > Analytics.nextDelayMin(8, 0.25, 15, 120));
+    }
+
+    @Test public void thermalModelRecoversTimeConstantAndHeatingGain() {
+        java.util.Random rnd = new java.util.Random(2); int n = 200; double tau = 12, amb = 24, gain = 3.0, T = 26; // gain: °C per W
+        double[] t = new double[n], temp = new double[n], pow = new double[n]; boolean[] link = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            double P = (i / 25) % 2 == 0 ? 1.0 : 6.0 + 0.5 * rnd.nextGaussian(); t[i] = i * 5; pow[i] = P;
+            temp[i] = Math.round((T + 0.03 * rnd.nextGaussian()) * 10) / 10.0; link[i] = true;
+            T += 5 * ((amb + gain * P - T) / tau);
+        }
+        Analytics.Thermal r = Analytics.thermal(t, temp, pow, link);
+        assertFalse(Double.isNaN(r.tau)); assertEquals(tau, r.tau, 4); assertEquals(amb, r.ambient, 2.5); assertTrue(r.hasGain); assertEquals(gain, r.gain, 1.0);
+    }
+
+    @Test public void weekendProfileChangesTheForecastAcrossMidnight() {
+        double[][] f = new double[2][24]; java.util.Arrays.fill(f[0], 0.05); java.util.Arrays.fill(f[1], 0.5);
+        double wk = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.TUESDAY, 9, 0, 1), we = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.SATURDAY, 9, 0, 1);
+        assertTrue("weekend heavier use -> shorter", we < wk);
+        double fri = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.FRIDAY, 20, 0, 1), tue = Analytics.runtime(100, 12, 1, f, 0.1, java.util.Calendar.TUESDAY, 20, 0, 1);
+        assertTrue("Friday evening runs into the weekend profile", fri < tue);
+        assertEquals(Analytics.runtime(70, 12, 1, f[0], 0.1, 9, 0, 1), Analytics.runtime(70, 12, 1, new double[][]{f[0], f[0]}, 0.1, java.util.Calendar.MONDAY, 9, 0, 1), 1e-9);
+    }
 }

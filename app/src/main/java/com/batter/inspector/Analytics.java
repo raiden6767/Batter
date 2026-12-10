@@ -1,6 +1,7 @@
 package com.batter.inspector;
 
 import java.util.Arrays;
+import java.util.Calendar;
 
 /** Pure maths (no Android dependencies) so it can be unit-tested on the JVM. */
 final class Analytics {
@@ -40,15 +41,17 @@ final class Analytics {
      * Robust fit of drop_i ≈ on*onH_i + off*offH_i (no intercept). Mixed screen-on/off intervals are used, not discarded.
      * Huber IRLS (k = 1.5 robust sigmas) stops a few mislabelled intervals (e.g. an unnoticed charge) from bending the rates.
      */
-    static Fit fit(double[] drop, double[] onH, double[] offH) {
-        int n = drop.length; double[] w = new double[n]; java.util.Arrays.fill(w, 1);
+    static Fit fit(double[] drop, double[] onH, double[] offH) { double[] one = new double[drop.length]; java.util.Arrays.fill(one, 1); return fit(drop, onH, offH, one); }
+    /** As above with prior weights (1/variance of each interval's drop, normalised): noisy short intervals count less. */
+    static Fit fit(double[] drop, double[] onH, double[] offH, double[] w0) {
+        int n = drop.length; double[] w = w0.clone();
         Fit f = fitW(drop, onH, offH, w);
         for (int it = 0; it < 4 && n > 5; it++) {
             double[] ar = new double[n];
             for (int i = 0; i < n; i++) ar[i] = Math.abs(drop[i] - nz(f.on) * onH[i] - nz(f.off) * offH[i]);
             double s = 1.4826 * median(ar);
             if (s < 1e-6) break;
-            for (int i = 0; i < n; i++) w[i] = ar[i] <= 1.5 * s ? 1 : 1.5 * s / ar[i];
+            for (int i = 0; i < n; i++) w[i] = w0[i] * (ar[i] <= 1.5 * s ? 1 : 1.5 * s / ar[i]);
             f = fitW(drop, onH, offH, w);
         }
         return f;
@@ -65,23 +68,24 @@ final class Analytics {
             f.hOn += onH[i]; f.hOff += offH[i];
         }
         double det = soo * sff - sof * sof;
-        if (wOn >= 1 && wOff >= 2 && det > 1e-9 * Math.max(1e-12, soo * sff)) {
+        if (f.hOn >= 1 && f.hOff >= 2 && det > 1e-9 * Math.max(1e-12, soo * sff)) {
             double a = (sod * sff - sfd * sof) / det, b = (soo * sfd - sof * sod) / det;
             if (b < 0) { b = 0; a = sod / soo; } else if (a < 0) { a = 0; b = sfd / sff; }
             f.on = Math.max(0, a); f.off = Math.max(0, b);
-        } else if (wOn >= 1 && wOff < 0.1 * wOn) f.on = sod / soo;
-        else if (wOff >= 2 && wOn < 0.1 * wOff) f.off = sfd / sff;
+        } else if (f.hOn >= 1 && f.hOff < 0.1 * f.hOn) f.on = sod / soo;
+        else if (f.hOff >= 2 && f.hOn < 0.1 * f.hOff) f.off = sfd / sff;
         return f;
     }
 
     /** Block bootstrap (blocks = days, since neighbouring intervals are not independent). Returns {on, off} per resample. */
-    static double[][] bootstrap(double[] drop, double[] onH, double[] offH, int[] block, int draws, long seed) {
+    static double[][] bootstrap(double[] drop, double[] onH, double[] offH, int[] block, int draws, long seed) { double[] one = new double[drop.length]; java.util.Arrays.fill(one, 1); return bootstrap(drop, onH, offH, one, block, draws, seed); }
+    static double[][] bootstrap(double[] drop, double[] onH, double[] offH, double[] w0, int[] block, int draws, long seed) {
         int n = drop.length, m = 0; for (int b : block) m = Math.max(m, b + 1);
         java.util.Random rnd = new java.util.Random(seed); double[][] out = new double[draws][]; int k = 0;
         if (m < 3) return new double[0][];
         for (int d = 0; d < draws; d++) {
             double[] cb = new double[m]; for (int j = 0; j < m; j++) cb[rnd.nextInt(m)]++;
-            double[] w = new double[n]; for (int i = 0; i < n; i++) w[i] = cb[block[i]];
+            double[] w = new double[n]; for (int i = 0; i < n; i++) w[i] = w0[i] * cb[block[i]];
             Fit f = fitW(drop, onH, offH, w);
             if (!Double.isNaN(f.on) && !Double.isNaN(f.off)) out[k++] = new double[]{f.on, f.off};
         }
@@ -106,6 +110,93 @@ final class Analytics {
             if (move < 1e-7) break;
         }
         return x;
+    }
+
+    /** Day-block bootstrap of nnls(): returns coefficient vectors, one per resample (empty if fewer than 3 blocks). */
+    static double[][] bootNnls(double[][] cols, double[] y, double[] lam, int[] block, int draws, long seed) {
+        int n = y.length, m = 0; for (int b : block) m = Math.max(m, b + 1);
+        if (m < 3) return new double[0][];
+        java.util.Random rnd = new java.util.Random(seed); double[][] out = new double[draws][];
+        for (int d = 0; d < draws; d++) {
+            double[] cb = new double[m]; for (int j = 0; j < m; j++) cb[rnd.nextInt(m)]++;
+            double[] w = new double[n]; for (int i = 0; i < n; i++) w[i] = cb[block[i]];
+            out[d] = nnls(cols, y, w, lam, 100);
+        }
+        return out;
+    }
+
+    /**
+     * Model-driven scalar Kalman filter + Rauch-Tung-Striebel smoother for battery level along one continuous discharge chain.
+     * Prediction: level falls by the learned context rate (rate[k] %/h over dt[k] h) with process noise (kappa*rate*dt)^2.
+     * Measurements: the integer level (quantisation = uniform, variance 1/12) and optionally a finer charge-counter percentage (NaN = absent).
+     * Returns {smoothed level, variance}: sub-percent resolution and a per-sample uncertainty that downstream fits use as weights.
+     * dt[0], rate[0] unused (first sample has no predecessor).
+     */
+    static double[][] smooth(double[] dt, double[] rate, double[] lvl, double[] ctr, double kappa) {
+        int n = lvl.length; double[] xf = new double[n], pf = new double[n], xp = new double[n], pp = new double[n];
+        for (int k = 0; k < n; k++) {
+            double x, p;
+            if (k == 0) { x = lvl[0]; p = 1.0 / 12; xp[0] = x; pp[0] = p; }
+            else { double r = Math.max(0, rate[k]); x = xf[k - 1] - r * dt[k]; p = pf[k - 1] + sq(kappa * r * dt[k]) + 1e-4 * dt[k]; xp[k] = x; pp[k] = p; }
+            double R = 1.0 / 12; double z = lvl[k];
+            { double K = p / (p + R); x += K * (z - x); p *= 1 - K; }
+            if (!Double.isNaN(ctr[k])) { double Rc = 0.09, K = p / (p + Rc); x += K * (ctr[k] - x); p *= 1 - K; }
+            xf[k] = x; pf[k] = p;
+        }
+        double[] xs = xf.clone(), ps = pf.clone();
+        for (int k = n - 2; k >= 0; k--) { double c = pf[k] / pp[k + 1]; xs[k] = xf[k] + c * (xs[k + 1] - xp[k + 1]); ps[k] = pf[k] + c * c * (ps[k + 1] - pp[k + 1]); }
+        return new double[][]{xs, ps};
+    }
+    private static double sq(double v) { return v * v; }
+
+    /** Split-conformal quantile: the ceil((n+1)(1-alpha))-th smallest score, so a new score falls below it with probability >= 1-alpha. NaN if too few. */
+    static double conformal(double[] scores, double alpha) {
+        int n = scores.length; int k = (int) Math.ceil((n + 1) * (1 - alpha)); if (n < 5 || k > n) return Double.NaN;
+        double[] c = scores.clone(); Arrays.sort(c); return c[k - 1];
+    }
+
+    /**
+     * Information-driven sampling interval (minutes). One sample carries information about the drain rate that grows with the drop it spans,
+     * x = rate*tau, as I(x) = x^2 / (s^2 + kappa^2 x^2): quantisation noise (s^2 = 2/12) dominates short spans, context mixing (kappa) caps long ones.
+     * Waiting until I reaches 80% of its ceiling gives x* = 2 s / kappa points of drop. Clamped to [lo, hi] minutes.
+     */
+    static double nextDelayMin(double ratePerH, double kappa, double lo, double hi) {
+        double xStar = 2 * Math.sqrt(2.0 / 12) / kappa;
+        if (!(ratePerH > 1e-6)) return hi;
+        return Math.max(lo, Math.min(hi, 60 * xStar / ratePerH));
+    }
+
+    /** First-order thermal model fitted to temperature samples: dT/dt = c - k T + h P. tau = 1/k (min), ambient = c/k, gain = h/k (°C per W). */
+    static final class Thermal { double tau = Double.NaN, ambient = Double.NaN, gain = Double.NaN, seTau = Double.NaN; int n; boolean hasGain; }
+    /** t in minutes, temp in °C, pow in W; consecutive pairs (i, i+1) within one run only are passed via `link` (true = pair i->i+1 is valid). */
+    static Thermal thermal(double[] t, double[] temp, double[] pow, boolean[] link) {
+        Thermal r = new Thermal(); int m = 0; double[] y = new double[t.length], T = new double[t.length], P = new double[t.length];
+        for (int i = 0; i + 1 < t.length; i++) if (link[i] && t[i + 1] > t[i]) { y[m] = (temp[i + 1] - temp[i]) / (t[i + 1] - t[i]); T[m] = (temp[i] + temp[i + 1]) / 2; P[m] = (pow[i] + pow[i + 1]) / 2; m++; }
+        r.n = m; if (m < 10) return r;
+        double mT = 0, mP = 0; for (int i = 0; i < m; i++) { mT += T[i]; mP += P[i]; } mT /= m; mP /= m;
+        double vT = 0, vP = 0; for (int i = 0; i < m; i++) { vT += sq(T[i] - mT); vP += sq(P[i] - mP); } vT /= m; vP /= m;
+        if (Math.sqrt(vT) < 0.15) return r;                 // temperature never moved: nothing to identify
+        boolean usePow = Math.sqrt(vP) > 0.4;               // constant power would be collinear with the intercept
+        int q = usePow ? 3 : 2; double[][] A = new double[q][q + 1];
+        for (int i = 0; i < m; i++) { double[] x = usePow ? new double[]{1, T[i], P[i]} : new double[]{1, T[i]}; for (int a = 0; a < q; a++) { for (int b = 0; b < q; b++) A[a][b] += x[a] * x[b]; A[a][q] += x[a] * y[i]; } }
+        double[][] inv = invert(A, q); if (inv == null) return r;
+        double[] beta = new double[q]; for (int a = 0; a < q; a++) for (int b = 0; b < q; b++) beta[a] += inv[a][b] * A[b][q];
+        double sse = 0; for (int i = 0; i < m; i++) { double e = y[i] - beta[0] - beta[1] * T[i] - (usePow ? beta[2] * P[i] : 0); sse += e * e; }
+        double s2 = sse / Math.max(1, m - q), k = -beta[1]; if (k <= 1e-4) return r;
+        double seK = Math.sqrt(s2 * inv[1][1]); if (seK > 0.6 * k) return r;
+        r.tau = 1 / k; r.seTau = seK / (k * k); r.ambient = beta[0] / k; r.hasGain = usePow; r.gain = usePow ? beta[2] / k : Double.NaN;
+        return r;
+    }
+    /** Gauss-Jordan inverse of the leading q x q block of A (small, q <= 3). */
+    private static double[][] invert(double[][] A, int q) {
+        double[][] M = new double[q][2 * q]; for (int i = 0; i < q; i++) { for (int j = 0; j < q; j++) M[i][j] = A[i][j]; M[i][q + i] = 1; }
+        for (int c = 0; c < q; c++) {
+            int p = c; for (int r = c + 1; r < q; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+            if (Math.abs(M[p][c]) < 1e-12) return null; double[] tmp = M[c]; M[c] = M[p]; M[p] = tmp;
+            double d = M[c][c]; for (int j = 0; j < 2 * q; j++) M[c][j] /= d;
+            for (int r = 0; r < q; r++) if (r != c) { double f = M[r][c]; for (int j = 0; j < 2 * q; j++) M[r][j] -= f * M[c][j]; }
+        }
+        double[][] out = new double[q][q]; for (int i = 0; i < q; i++) for (int j = 0; j < q; j++) out[i][j] = M[i][q + j]; return out;
     }
 
     /** Persistent shift in a series (Page's CUSUM on robust z-scores). idx = first index of the new regime. Null if none. */
@@ -139,36 +230,42 @@ final class Analytics {
 
     /**
      * Hours until empty, simulated in 15-minute steps so the user's own daily rhythm matters (e.g. the night is mostly screen-off).
-     * f24[h] = expected screen-on fraction in local hour h (NaN = unknown -> fallback). scale multiplies both rates (uncertainty band).
+     * f[d][h] = expected screen-on fraction in local hour h on day type d (0 weekday, 1 weekend; NaN = unknown -> fallback).
+     * dow = Calendar.DAY_OF_WEEK at the start, so a simulation that crosses midnight switches profile. scale multiplies both rates.
      */
-    static double runtime(double level, double rOn, double rOff, double[] f24, double fallback, int hour, int minute, double scale) {
+    static double runtime(double level, double rOn, double rOff, double[][] f, double fallback, int dow, int hour, int minute, double scale) {
         double left = level, t = 0; int steps = 0;
         double h = hour + minute / 60.0;
         while (steps++ < 480) { // cap 120 h
-            int hh = ((int) Math.floor(h)) % 24;
-            double f = Double.isNaN(f24[hh]) ? fallback : f24[hh];
-            double rate = (f * rOn + (1 - f) * rOff) * scale;
-            double d = rate * 0.25;
+            double d = rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25;
             if (d <= 0) { t += 0.25; h += 0.25; continue; }
             if (left <= d) return t + 0.25 * (left / d);
             left -= d; t += 0.25; h += 0.25;
         }
         return 120;
     }
-
+    static double runtime(double level, double rOn, double rOff, double[] f24, double fallback, int hour, int minute, double scale) {
+        return runtime(level, rOn, rOff, new double[][]{f24, f24}, fallback, Calendar.WEDNESDAY, hour, minute, scale);
+    }
+    private static double rate(double rOn, double rOff, double[][] f, double fallback, int dow, double h, double scale) {
+        int day = ((int) Math.floor(h / 24) + dow - 1) % 7 + 1, hh = ((int) Math.floor(h)) % 24, wk = day == Calendar.SATURDAY || day == Calendar.SUNDAY ? 1 : 0;
+        double fr = Double.isNaN(f[wk][hh]) ? fallback : f[wk][hh];
+        return (fr * rOn + (1 - fr) * rOff) * scale;
+    }
     /** Battery level after `hours`, same model as runtime(); floors at 0. */
-    static double levelAfter(double level, double rOn, double rOff, double[] f24, double fallback, int hour, int minute, double hours, double scale) {
+    static double levelAfter(double level, double rOn, double rOff, double[][] f, double fallback, int dow, int hour, int minute, double hours, double scale) {
         double left = level, h = hour + minute / 60.0; int steps = (int) Math.ceil(hours * 4);
         for (int i = 0; i < steps; i++) {
             double frac = Math.min(1, hours * 4 - i);
-            int hh = ((int) Math.floor(h)) % 24; double f = Double.isNaN(f24[hh]) ? fallback : f24[hh];
-            left -= (f * rOn + (1 - f) * rOff) * scale * 0.25 * frac; h += 0.25;
+            left -= rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25 * frac; h += 0.25;
             if (left <= 0) return 0;
         }
         return left;
     }
+    static double levelAfter(double level, double rOn, double rOff, double[] f24, double fallback, int hour, int minute, double hours, double scale) {
+        return levelAfter(level, rOn, rOff, new double[][]{f24, f24}, fallback, Calendar.WEDNESDAY, hour, minute, hours, scale);
+    }
 
-    /** Capacity estimate summary from per-session estimates (mAh). */
     static final class Cap { double med = Double.NaN, lo = Double.NaN, hi = Double.NaN; int n; }
     static Cap capacity(double[] est) {
         Cap c = new Cap(); c.n = est.length;

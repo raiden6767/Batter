@@ -14,14 +14,17 @@ final class Insights {
     static final int A_NONE = 0, A_APP = 1, A_USAGE = 2, A_OPT = 3;
 
     /** One discharge interval between two non-diagnostic samples; drop in percentage points of full charge. */
-    static final class Iv { long s0, end; double dtH, drop, on, rateOn = Double.NaN; int hour; String top; long topMs; Map<String, Long> apps; }
+    static final class Iv { long s0, end; double dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
     static final class Run { long s0, end; double dtH, drop, rate; }
     static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
-    static final class Backtest { int n; double mae, bias, naive, skill; }
+    /** Rolling-origin evaluation. mae[0..3] = flat rate / on-off split / + hour profile / + weekday profile. q = conformal 80% relative-error bound; cover = coverage of that bound on the held-out newest 30%. */
+    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN; int nTest, nT; }
+    static final class Bright { boolean ok; String why; double slope, lo, hi, med, sd, hoursOn, savePerH; }
+    static final class Res { double mOhm, iqr, trend30 = Double.NaN; int n, days; }
     static final class Plan { int hour; double hours, mid, lo, hi; }
     static final class Trend { double pctPer30d; int n; double cycles; }
     static final class Rec { String key, pkg, title, evidence, conf, risk; int action; }
-    static final class Eta { double h, lo, hi; String conf; }
+    static final class Eta { double h, lo, hi; String conf, basis; }
     static final class Anom { Run run; double med, z, floor; int n; boolean flag; String state; }
     static final class Habits { int n; double startLvl, endLvl, toFull; int hour = -1, hourShare, overnight, hot, longFull, n14; }
 
@@ -35,23 +38,24 @@ final class Insights {
         int gaps48; double gapHours48; double onToday = Double.NaN; Db.Sess sess;
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
-        double[][] boot = new double[0][]; Backtest back; Analytics.Change change; Plan plan; Trend trend; double cycles; int daysOfData;
+        double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN; Analytics.Change change; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
             if (Double.isNaN(fit.on) || Double.isNaN(fit.off) || hours < learnNeed) return null;
-            Calendar c = Calendar.getInstance();
-            int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
-            Eta e = new Eta();
-            e.h = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1);
-            if (boot.length >= 20) { // range = 10th..90th percentile of runtimes over day-block bootstrap fits
+            Calendar c = Calendar.getInstance(); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
+            Eta e = new Eta(); e.h = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1);
+            e.basis = "bootstrap"; boolean conf = back != null && !Double.isNaN(back.qHi) && back.nT >= 10;
+            if (conf) { // split-conformal band on hours-to-empty, calibrated on this phone's own past time-to-drain forecasts (signed, so skew is kept)
+                e.basis = "conformal"; e.lo = e.h * (1 + Math.max(back.qLo, -0.6)); e.hi = e.h * (1 + Math.min(back.qHi, 1.5));
+            } else if (boot.length >= 20) { // 10th..90th percentile of runtimes over day-block bootstrap fits
                 double[] t = new double[boot.length];
-                for (int i = 0; i < t.length; i++) t[i] = Analytics.runtime(level, boot[i][0], boot[i][1], f24, fallbackOn, hr, mi, 1);
+                for (int i = 0; i < t.length; i++) t[i] = Analytics.runtime(level, boot[i][0], boot[i][1], fw, fallbackOn, dow, hr, mi, 1);
                 e.lo = Analytics.quantile(t, 0.1); e.hi = Analytics.quantile(t, 0.9);
-            } else { double u = hours < 12 ? 0.5 : 0.3; e.lo = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1 + u); e.hi = Analytics.runtime(level, fit.on, fit.off, f24, fallbackOn, hr, mi, 1 - u); }
+            } else { double u = hours < 12 ? 0.5 : 0.3; e.lo = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1 + u); e.hi = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1 - u); }
             e.lo = Math.min(e.lo, e.h); e.hi = Math.max(e.hi, e.h);
             double w = (e.hi - e.lo) / Math.max(e.h, 1e-9);
-            e.conf = hours < 12 || boot.length < 20 ? "low" : w < 0.25 ? "high" : w < 0.5 ? "medium" : "low";
+            e.conf = hours < 12 || (boot.length < 20 && !conf) ? "low" : w < 0.25 ? "high" : w < 0.5 ? "medium" : "low";
             return e;
         }
     }
@@ -65,32 +69,69 @@ final class Insights {
         return s.lvl;
     }
 
-    static List<Iv> intervals(List<Db.S> ss, double cap, Units u) {
-        List<Iv> out = new ArrayList<>();
-        Db.S an = null, prev = null; double accOn = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
-        for (Db.S b : ss) {
-            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; prev = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
+    static List<Iv> intervals(List<Db.S> ss, double cap, Units u) { return intervals(ss, cap, u, null, 255); }
+
+    /**
+     * Continuous unplugged chains are run through the model-driven Kalman/RTS smoother (needs a prior rate fit), which turns integer levels into
+     * sub-percent levels with a per-sample variance. Interval drops come from that; the variance becomes the interval's regression weight.
+     */
+    private static double[][] smoothLevels(List<Db.S> ss, double cap, Units u, Analytics.Fit prior) {
+        int n = ss.size(); double[][] out = {new double[n], new double[n]}; Arrays.fill(out[0], Double.NaN); Arrays.fill(out[1], Double.NaN);
+        if (prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off)) return out;
+        int i = 0;
+        while (i < n) {
+            if (ss.get(i).plug != 0) { i++; continue; }
+            int j = i + 1;
+            while (j < n) { Db.S a = ss.get(j - 1), b = ss.get(j); if (b.plug != 0 || b.boot != a.boot || b.el < a.el || b.el - a.el > 100 * 60000L || b.dt == Db.NA || b.dt != b.el - a.el) break; j++; }
+            int m = j - i;
+            if (m >= 2) {
+                double[] dt = new double[m], rate = new double[m], lv = new double[m], ct = new double[m];
+                for (int k = 0; k < m; k++) {
+                    Db.S b = ss.get(i + k); lv[k] = b.lvl; double c = u.mAh(b.chg), pc = Double.isNaN(c) || Double.isNaN(cap) ? Double.NaN : c / cap * 100; ct[k] = !Double.isNaN(pc) && Math.abs(pc - b.lvl) <= 2.5 ? pc : Double.NaN;
+                    if (k > 0) { Db.S a = ss.get(i + k - 1); dt[k] = b.dt / 3.6e6; double f = b.on != Db.NA ? Math.min(1, b.on / (double) b.dt) : (a.scr + b.scr) / 2.0; rate[k] = f * prior.on + (1 - f) * prior.off; }
+                }
+                double[][] sm = Analytics.smooth(dt, rate, lv, ct, 0.25);
+                for (int k = 0; k < m; k++) { out[0][i + k] = sm[0][k]; out[1][i + k] = sm[1][k]; }
+            }
+            i = j;
+        }
+        return out;
+    }
+
+    static List<Iv> intervals(List<Db.S> ss, double cap, Units u, Analytics.Fit prior, double brMax) {
+        List<Iv> out = new ArrayList<>(); double[][] sm = smoothLevels(ss, cap, u, prior);
+        Db.S an = null, prev = null; int ai = 0; double accOn = 0, brSum = 0; int brN = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
+        for (int bi = 0; bi < ss.size(); bi++) {
+            Db.S b = ss.get(bi);
+            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; ai = bi; prev = b; accOn = 0; brSum = 0; brN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
             boolean adj = b.dt != Db.NA && b.dt == b.el - prev.el;
             if (!adj) ctx = false; // a (removed) diagnostic row sat in between: its screen context is unknown, so don't guess it
             if (b.on != Db.NA && adj) accOn += b.on; else onOk = false;
+            if (adj && b.scr == 1 && b.br != Db.NA) { brSum += b.br; brN++; }
             if (adj && b.top != null && b.topMs != Db.NA) top.merge(b.top, b.topMs, Long::sum);
             if (adj && b.apps != null) for (Map.Entry<String, Long> x : b.apps.entrySet()) tot.merge(x.getKey(), x.getValue(), Long::sum);
             plug |= b.plug != 0; prev = b;
             long span = b.el - an.el;
             if (span < 10 * 60000L) continue; // long enough to carry attribution evidence (8 min) even at Reliable-mode cadence
             if (!plug && ctx && span <= 110 * 60000L) {
-                double dtH = span / 3.6e6, drop = fine(an, cap, u) - fine(b, cap, u);
-                if (drop >= 0 && drop / dtH <= 80) {
-                    Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.dtH = dtH; v.drop = drop;
+                double dtH = span / 3.6e6, raw = an.lvl - b.lvl; boolean sOk = !Double.isNaN(sm[0][ai]) && !Double.isNaN(sm[0][bi]);
+                double drop = sOk ? sm[0][ai] - sm[0][bi] : fine(an, cap, u) - fine(b, cap, u), var = sOk ? sm[1][ai] + sm[1][bi] : 2.0 / 12;
+                if (raw >= 0 && drop > -0.5 && drop / dtH <= 80) {
+                    drop = Math.max(0, drop);
+                    Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.dtH = dtH; v.drop = drop; v.rawDrop = raw; v.var = var;
                     v.on = onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0;
-                    Calendar c = Calendar.getInstance(); c.setTimeInMillis(b.wall); v.hour = c.get(Calendar.HOUR_OF_DAY);
+                    // weight = 1/Var(drop): quantisation variance + model-misfit variance from the *expected* drop. (Using the observed drop would bias rates downward.)
+                    double expd = prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off) ? 0 : dtH * (v.on * prior.on + (1 - v.on) * prior.off);
+                    v.w = 1 / (var + Math.pow(0.25 * expd, 2) + 0.02);
+                    if (brN > 0) v.br = Math.min(1, brSum / brN / brMax);
+                    Calendar c = Calendar.getInstance(); c.setTimeInMillis(b.wall); v.hour = c.get(Calendar.HOUR_OF_DAY); int dw = c.get(Calendar.DAY_OF_WEEK); v.wk = dw == Calendar.SATURDAY || dw == Calendar.SUNDAY ? 1 : 0;
                     if (onOk) v.apps = new HashMap<>(tot);
                     for (Map.Entry<String, Long> x : top.entrySet()) if (v.top == null || x.getValue() > v.topMs) { v.top = x.getKey(); v.topMs = x.getValue(); }
                     if (v.top != null && !(onOk && v.topMs >= 0.7 * accOn && v.topMs >= 8 * 60000L)) v.top = null; // only when one app clearly dominated screen time
                     out.add(v);
                 }
             }
-            an = b; accOn = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear();
+            an = b; ai = bi; accOn = 0; brSum = 0; brN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear();
         }
         return out;
     }
@@ -110,30 +151,32 @@ final class Insights {
     }
 
     /** Pure analysis of a sample history (no Android services): intervals, rates by context, daily rhythm, standby runs, anomaly. */
-    static Report analyze(long now, List<Db.S> ss, Units u, long osEpoch) {
+    static Report analyze(long now, List<Db.S> ss, Units u, long osEpoch) { return analyze(now, ss, u, osEpoch, 255); }
+    static Report analyze(long now, List<Db.S> ss, Units u, long osEpoch, double brMax) {
         Report r = new Report(); r.now = now;
         List<Double> cg = new ArrayList<>();
         for (Db.S s : ss) { double c = u.mAh(s.chg); if (!Double.isNaN(c) && s.lvl >= 20) cg.add(c * 100 / s.lvl); }
         double capGuess = cg.size() >= 5 ? Analytics.median(arr(cg)) : Double.NaN;
-        r.ivs = intervals(ss, capGuess, u);
+        r.ivs = intervals(ss, capGuess, u, null, brMax);
+        Analytics.Fit f0 = fitOf(r.ivs, now, false);
+        if (!Double.isNaN(f0.on) && !Double.isNaN(f0.off)) r.ivs = intervals(ss, capGuess, u, f0, brMax); // pass 2: model-driven smoothed levels + variance weights
 
         // ----- rates by context (last 14 days) -----
-        List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>();
-        double[] sOn = new double[24], sT = new double[24]; double totOn = 0, tot = 0;
+        List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>(), wl = new ArrayList<>();
+        double totOn = 0, tot = 0, wsum = 0; int nw = 0; List<Iv> win = new ArrayList<>();
         for (Iv v : r.ivs) {
             if (v.end < now - 14 * DAY) continue;
-            d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on));
-            sOn[v.hour] += v.on * v.dtH; sT[v.hour] += v.dtH; totOn += v.on * v.dtH; tot += v.dtH;
+            d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); wl.add(v.w); wsum += v.w; nw++; win.add(v);
+            totOn += v.on * v.dtH; tot += v.dtH;
         }
-        r.fit = Analytics.fit(arr(d), arr(on), arr(off)); r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot);
-        int[] blk = new int[d.size()]; long d0 = Long.MAX_VALUE; List<Long> dayOf = new ArrayList<>();
-        for (Iv v : r.ivs) if (v.end >= now - 14 * DAY) { long dd = v.end / DAY; dayOf.add(dd); d0 = Math.min(d0, dd); }
-        TreeSet<Long> days = new TreeSet<>(dayOf); r.daysOfData = days.size();
-        for (int i = 0; i < blk.length; i++) blk[i] = days.headSet(dayOf.get(i)).size();
-        r.boot = Analytics.bootstrap(arr(d), arr(on), arr(off), blk, 80, 7);
+        for (int i = 0; i < wl.size(); i++) wl.set(i, wl.get(i) * nw / wsum); // mean weight 1
+        r.fit = Analytics.fit(arr(d), arr(on), arr(off), arr(wl)); r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot);
+        int[] blk = dayBlocks(win); r.daysOfData = blk.length == 0 ? 0 : Arrays.stream(blk).max().getAsInt() + 1;
+        r.boot = Analytics.bootstrap(arr(d), arr(on), arr(off), arr(wl), blk, 80, 7);
         r.fallbackOn = tot > 0 ? totOn / tot : 0.2;
-        for (int h = 0; h < 24; h++) r.f24[h] = sT[h] >= 1 ? sOn[h] / sT[h] : Double.NaN;
+        double[][] pr = profiles(win, r.fallbackOn); r.fw = new double[][]{pr[0], pr[1]}; r.f24 = pr[2];
         for (Iv v : r.ivs) if (v.on >= 0.5 && v.dtH * v.on > 0.05) v.rateOn = Math.max(0, (v.drop - (Double.isNaN(r.fit.off) ? 0 : r.fit.off) * v.dtH * (1 - v.on)) / (v.dtH * v.on));
+        r.bright = bright(r.ivs, now);
 
         // ----- screen-off standby runs & anomaly -----
         Run cur = null; Iv last = null;
@@ -152,35 +195,127 @@ final class Insights {
         r.anom = anomaly(r.runs, now, osEpoch > 0 && now - osEpoch < 3 * DAY);
         postUpdate(osEpoch, r);
         if (r.runs.size() >= 12) { double[] rr = new double[r.runs.size()]; for (int i = 0; i < rr.length; i++) rr[i] = r.runs.get(i).rate; r.change = Analytics.cusum(rr, 8); }
-        r.back = backtest(r.ivs);
+        r.back = backtest(r.ivs, 3); if (r.back != null) timeCalib(r.ivs, r.back);
         r.apps = appRates(r.ivs, now, r.fit.on);
         return r;
     }
 
-    /** Rolling-origin check: for each ~3 h window, fit only on earlier data, predict the drop, compare with what happened and with a flat-rate guess. */
-    static Backtest backtest(List<Iv> ivs) {
-        List<Double> err = new ArrayList<>(), nv = new ArrayList<>(); int i = 0;
+    private static Analytics.Fit fitOf(List<Iv> ivs, long now, boolean weighted) {
+        List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>();
+        for (Iv v : ivs) if (v.end >= now - 14 * DAY) { d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); }
+        return Analytics.fit(arr(d), arr(on), arr(off));
+    }
+
+    /** Dense day index (0..m-1) per interval, so bootstrap resamples whole days (neighbouring intervals are not independent). */
+    static int[] dayBlocks(List<Iv> ivs) {
+        TreeSet<Long> days = new TreeSet<>(); for (Iv v : ivs) days.add(v.end / DAY);
+        int[] b = new int[ivs.size()]; for (int i = 0; i < b.length; i++) b[i] = days.headSet(ivs.get(i).end / DAY).size(); return b;
+    }
+
+    /**
+     * Screen-on fraction by hour of day for weekdays [0], weekends [1] and pooled [2]. Empirical-Bayes shrinkage: a weekday/weekend hour
+     * is pooled-profile plus K = 2 pseudo-hours, so sparse cells borrow from the pooled value instead of trusting a few observations.
+     */
+    static double[][] profiles(List<Iv> ivs, double fallback) {
+        double[][] on = new double[3][24], t = new double[3][24];
+        for (Iv v : ivs) for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH; t[k][v.hour] += v.dtH; }
+        double[][] f = new double[3][24];
+        for (int h = 0; h < 24; h++) {
+            f[2][h] = t[2][h] >= 1 ? on[2][h] / t[2][h] : Double.NaN;
+            double base = Double.isNaN(f[2][h]) ? fallback : f[2][h];
+            for (int k = 0; k < 2; k++) f[k][h] = t[k][h] <= 0 && Double.isNaN(f[2][h]) ? Double.NaN : (on[k][h] + 2 * base) / (t[k][h] + 2);
+        }
+        return f;
+    }
+
+    /**
+     * Rolling-origin backtest over ~H-hour windows of adjacent intervals: fit on strictly earlier data, predict the window's drop, compare with the
+     * observed integer-level drop. Four nested models (flat / on-off / +hour / +weekday) give an ablation. The newest 30% of windows are held out from
+     * the split-conformal calibration of the 80% bound, so the reported coverage is out-of-sample.
+     */
+    static Backtest backtest(List<Iv> ivs, double H) {
+        List<double[]> rows = new ArrayList<>(); int i = 0;
         while (i < ivs.size()) {
-            int j = i; double h = 0, act = 0; while (j < ivs.size() && h < 3 && (j == i || ivs.get(j).s0 == ivs.get(j - 1).end)) { h += ivs.get(j).dtH; act += ivs.get(j).drop; j++; }
-            if (h >= 2.5 && j - 1 < ivs.size()) {
-                long t0 = ivs.get(i).s0; List<Double> d = new ArrayList<>(), on = new ArrayList<>(), off = new ArrayList<>();
-                double[] sOn = new double[24], sT = new double[24]; double tOn = 0, tT = 0, pd = 0;
-                for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 14 * DAY) { d.add(v.drop); on.add(v.dtH * v.on); off.add(v.dtH * (1 - v.on)); sOn[v.hour] += v.on * v.dtH; sT[v.hour] += v.dtH; tOn += v.on * v.dtH; tT += v.dtH; pd += v.drop; }
+            int j = i; double h = 0, act = 0; while (j < ivs.size() && h < H && (j == i || ivs.get(j).s0 == ivs.get(j - 1).end)) { h += ivs.get(j).dtH; act += ivs.get(j).rawDrop; j++; }
+            if (h >= 0.8 * H) {
+                long t0 = ivs.get(i).s0; List<Iv> pri = new ArrayList<>(); double pd = 0, tT = 0, tOn = 0;
+                for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 14 * DAY) { pri.add(v); pd += v.drop; tT += v.dtH; tOn += v.on * v.dtH; }
                 if (tT >= 12) {
-                    Analytics.Fit f = Analytics.fit(arr(d), arr(on), arr(off));
+                    double[] d = new double[pri.size()], on = new double[d.length], off = new double[d.length], w = new double[d.length]; double ws = 0;
+                    for (int k = 0; k < d.length; k++) { Iv v = pri.get(k); d[k] = v.drop; on[k] = v.dtH * v.on; off[k] = v.dtH * (1 - v.on); w[k] = v.w; ws += v.w; }
+                    for (int k = 0; k < d.length; k++) w[k] *= d.length / ws;
+                    Analytics.Fit f = Analytics.fit(d, on, off, w);
                     if (!Double.isNaN(f.on) && !Double.isNaN(f.off)) {
-                        double pred = 0;
-                        for (int k = i; k < j; k++) { Iv v = ivs.get(k); double fr = sT[v.hour] >= 1 ? sOn[v.hour] / sT[v.hour] : tOn / tT; pred += v.dtH * (fr * f.on + (1 - fr) * f.off); }
-                        err.add(pred - act); nv.add(pd / tT * h - act);
+                        double[][] pr = profiles(pri, tOn / tT); double[] p = new double[4];
+                        p[0] = pd / tT * h;
+                        for (int k = i; k < j; k++) {
+                            Iv v = ivs.get(k); double fg = tOn / tT, fh = Double.isNaN(pr[2][v.hour]) ? fg : pr[2][v.hour], fw = Double.isNaN(pr[v.wk][v.hour]) ? fg : pr[v.wk][v.hour];
+                            p[1] += v.dtH * (fg * f.on + (1 - fg) * f.off); p[2] += v.dtH * (fh * f.on + (1 - fh) * f.off); p[3] += v.dtH * (fw * f.on + (1 - fw) * f.off);
+                        }
+                        rows.add(new double[]{act, p[0], p[1], p[2], p[3]});
                     }
                 }
             }
             i = Math.max(j, i + 1);
         }
-        if (err.size() < 5) return null;
-        Backtest b = new Backtest(); b.n = err.size(); double a = 0, c = 0, m = 0;
-        for (int k = 0; k < b.n; k++) { a += Math.abs(err.get(k)); c += Math.abs(nv.get(k)); m += err.get(k); }
-        b.mae = a / b.n; b.naive = c / b.n; b.bias = m / b.n; b.skill = b.naive > 1e-9 ? 1 - b.mae / b.naive : 0; return b;
+        if (rows.size() < 5) return null;
+        Backtest b = new Backtest(); b.n = rows.size();
+        for (double[] r : rows) for (int m = 0; m < 4; m++) b.mae[m] += Math.abs(r[1 + m] - r[0]) / b.n;
+        for (double[] r : rows) b.bias += (r[4] - r[0]) / b.n;
+        b.mae3 = b.mae[3]; b.naive = b.mae[0]; b.skill = b.naive > 1e-9 ? 1 - b.mae3 / b.naive : 0;
+        return b;
+    }
+
+    /**
+     * Conformal calibration of the quantity the app shows: hours to burn D = 15 points. For origins >= 3 h apart: predict with a model fitted on strictly earlier
+     * data, measure the real time, and keep the signed relative error. 10%/90% conformal quantiles of those errors form the 80% band; the newest 30% of
+     * origins are held out to measure real (out-of-sample) coverage.
+     */
+    static void timeCalib(List<Iv> ivs, Backtest out) {
+        final double D = 15; List<Double> errs = new ArrayList<>(); long lastOrigin = 0;
+        for (int i = 0; i < ivs.size(); i++) {
+            Iv o = ivs.get(i); if (o.s0 < lastOrigin + 3 * 3600000L) continue;
+            double cum = 0, hrs = 0, act = Double.NaN; int j = i;
+            for (; j < ivs.size() && (j == i || ivs.get(j).s0 == ivs.get(j - 1).end) && hrs < 24; j++) {
+                Iv v = ivs.get(j); if (cum + v.rawDrop >= D) { act = hrs + v.dtH * (D - cum) / Math.max(v.rawDrop, 1e-9); break; } cum += v.rawDrop; hrs += v.dtH;
+            }
+            if (Double.isNaN(act)) continue;
+            List<Iv> pri = new ArrayList<>(); double tT = 0, tOn = 0;
+            for (Iv v : ivs) if (v.end <= o.s0 && v.end > o.s0 - 14 * DAY) { pri.add(v); tT += v.dtH; tOn += v.on * v.dtH; }
+            if (tT < 12) continue;
+            double[] d = new double[pri.size()], on = new double[d.length], off = new double[d.length], w = new double[d.length]; double ws = 0;
+            for (int k = 0; k < d.length; k++) { Iv v = pri.get(k); d[k] = v.drop; on[k] = v.dtH * v.on; off[k] = v.dtH * (1 - v.on); w[k] = v.w; ws += v.w; }
+            for (int k = 0; k < d.length; k++) w[k] *= d.length / ws;
+            Analytics.Fit f = Analytics.fit(d, on, off, w); if (Double.isNaN(f.on) || Double.isNaN(f.off)) continue;
+            double[][] pr = profiles(pri, tOn / tT); Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0);
+            double pred = Analytics.runtime(D, f.on, f.off, new double[][]{pr[0], pr[1]}, tOn / tT, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
+            errs.add((act - pred) / pred); lastOrigin = o.s0;
+        }
+        int n = errs.size(); out.nT = n; if (n < 10) return;
+        double[] e = arr(errs), neg = new double[n]; for (int k = 0; k < n; k++) neg[k] = -e[k];
+        out.qHi = Analytics.conformal(e, 0.1); out.qLo = -Analytics.conformal(neg, 0.1);
+        int cal = (int) Math.floor(n * 0.7); out.nTest = n - cal;
+        double cH = Analytics.conformal(Arrays.copyOf(e, cal), 0.1), cL = -Analytics.conformal(Arrays.copyOf(neg, cal), 0.1);
+        if (!Double.isNaN(cH) && !Double.isNaN(cL) && out.nTest >= 3) { int ok = 0; for (int k = cal; k < n; k++) if (e[k] <= cH && e[k] >= cL) ok++; out.cover = ok / (double) out.nTest; }
+    }
+
+    /** Does brightness explain drain? drain = off*h_off + (on0 + on1*B)*h_on, non-negative; reported only if the bootstrap says on1 > 0 and brightness actually varied. */
+    static Bright bright(List<Iv> ivs, long now) {
+        List<Iv> use = new ArrayList<>(); for (Iv v : ivs) if (v.end >= now - 21 * DAY && v.on >= 0.3 && !Double.isNaN(v.br)) use.add(v);
+        Bright b = new Bright(); double hOn = 0, sB = 0; for (Iv v : use) { hOn += v.dtH * v.on; sB += v.br * v.dtH * v.on; }
+        b.hoursOn = hOn; if (hOn <= 0) { b.why = "Needs screen time at a manual brightness setting (adaptive brightness is not readable)."; return b; }
+        double mean = sB / hOn, var = 0; for (Iv v : use) var += Math.pow(v.br - mean, 2) * v.dtH * v.on; b.sd = Math.sqrt(var / hOn); b.med = mean;
+        int[] day = dayBlocks(use); int days = day.length == 0 ? 0 : Arrays.stream(day).max().getAsInt() + 1;
+        if (hOn < 8 || days < 3 || b.sd < 0.12) { b.why = String.format(Locale.US, "Needs about 8 h of screen-on time over 3+ days with varied manual brightness (have %.1f h, spread %.2f).", hOn, b.sd); return b; }
+        int n = use.size(); double[][] cols = new double[3][n]; double[] y = new double[n], w = new double[n]; double ws = 0; for (Iv v : use) ws += v.w;
+        for (int k = 0; k < n; k++) { Iv v = use.get(k); y[k] = v.drop; cols[0][k] = v.dtH * (1 - v.on); cols[1][k] = v.dtH * v.on; cols[2][k] = v.dtH * v.on * v.br; w[k] = v.w * n / ws; }
+        double[] lam = new double[3]; double c2 = 0; for (int k = 0; k < n; k++) c2 += w[k] * cols[2][k] * cols[2][k]; lam[2] = 0.02 * c2;
+        double[] x = Analytics.nnls(cols, y, w, lam, 200); b.slope = x[2];
+        double[][] bs = Analytics.bootNnls(cols, y, lam, day, 60, 13);
+        if (bs.length < 20) { b.why = "Not enough separate days to judge brightness yet."; return b; }
+        double[] q = new double[bs.length]; for (int k = 0; k < q.length; k++) q[k] = bs[k][2]; b.lo = Analytics.quantile(q, 0.1); b.hi = Analytics.quantile(q, 0.9);
+        b.ok = b.lo > 0.5; if (!b.ok) b.why = String.format(Locale.US, "No reliable brightness effect found yet (likely %.1f–%.1f %%/h from dim to full).", b.lo, b.hi);
+        b.savePerH = b.lo * Math.max(0, mean - 0.3); return b;
     }
 
     /**
@@ -223,8 +358,16 @@ final class Insights {
 
     static Report build(Context ctx) {
         long now = System.currentTimeMillis(); Db db = Db.get(ctx); Units u = new Units(ctx);
-        List<Db.S> ss = db.since(now - 30 * DAY, false);
-        Report r = analyze(now, ss, u, P.l(ctx, "osEpoch", 0));
+        List<Db.S> all = db.since(now - 30 * DAY, true), ss = new ArrayList<>();
+        for (Db.S x : all) if (x.mode != Collector.DIAG) ss.add(x);
+        Report r = analyze(now, ss, u, P.l(ctx, "osEpoch", 0), Math.max(255, P.l(ctx, "brMax", 255)));
+        r.res = resistance(all, u); r.therm = thermal(all, u);
+        List<Double> cw = new ArrayList<>(); for (Db.S x : all) if (x.plug != 0 && x.cur != Db.NA && x.volt != Db.NA && u.mA(x.cur) > 300) cw.add(u.mA(x.cur) * x.volt / 1e6);
+        if (cw.size() >= 5) r.chargeW = Analytics.median(arr(cw));
+        if (!Double.isNaN(r.fit.on) && !Double.isNaN(r.fit.off) && r.hours >= r.learnNeed) { // lightweight state for the sampler (it must not run a full analysis)
+            StringBuilder fo = new StringBuilder(); for (int h = 0; h < 24; h++) fo.append(Double.isNaN(r.f24[h]) ? r.fallbackOn : r.f24[h]).append(h < 23 ? "," : "");
+            P.put(ctx, "rates", r.fit.on + "," + r.fit.off); P.put(ctx, "fon", fo.toString());
+        }
         r.last = db.last(); r.nSamples = db.count(); r.since = P.l(ctx, "since", now);
 
         // ----- capacity, sessions, habits -----
@@ -274,10 +417,52 @@ final class Insights {
         Calendar c = Calendar.getInstance(); double nowH = c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) / 60.0;
         double dh = h.hour - nowH; if (dh <= 0.25) dh += 24; if (dh > 20) return;
         int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
-        Plan p = new Plan(); p.hour = h.hour; p.hours = dh; p.mid = Analytics.levelAfter(r.last.lvl, r.fit.on, r.fit.off, r.f24, r.fallbackOn, hr, mi, dh, 1);
+        Plan p = new Plan(); p.hour = h.hour; p.hours = dh; int dow = c.get(Calendar.DAY_OF_WEEK); p.mid = Analytics.levelAfter(r.last.lvl, r.fit.on, r.fit.off, r.fw, r.fallbackOn, dow, hr, mi, dh, 1);
         p.lo = p.hi = p.mid;
-        if (r.boot.length >= 20) { double[] t = new double[r.boot.length]; for (int i = 0; i < t.length; i++) t[i] = Analytics.levelAfter(r.last.lvl, r.boot[i][0], r.boot[i][1], r.f24, r.fallbackOn, hr, mi, dh, 1); p.lo = Math.min(p.mid, Analytics.quantile(t, 0.1)); p.hi = Math.max(p.mid, Analytics.quantile(t, 0.9)); }
+        if (r.boot.length >= 20) { double[] t = new double[r.boot.length]; for (int i = 0; i < t.length; i++) t[i] = Analytics.levelAfter(r.last.lvl, r.boot[i][0], r.boot[i][1], r.fw, r.fallbackOn, dow, hr, mi, dh, 1); p.lo = Math.min(p.mid, Analytics.quantile(t, 0.1)); p.hi = Math.max(p.mid, Analytics.quantile(t, 0.9)); }
         r.plan = p;
+    }
+
+    /**
+     * Effective DC resistance from pairs of samples at (almost) the same state of charge but different current: R = dV / dI.
+     * Plug/unplug steps are the strongest signal (current jumps by amps). Indicative only: includes polarisation and charger behaviour.
+     */
+    static Res resistance(List<Db.S> all, Units u) {
+        List<Double> rs = new ArrayList<>(); List<Long> when = new ArrayList<>();
+        for (int i = 1; i < all.size(); i++) {
+            Db.S a = all.get(i - 1), b = all.get(i); long dt = b.el - a.el;
+            if (b.boot != a.boot || dt <= 0 || a.volt == Db.NA || b.volt == Db.NA || a.cur == Db.NA || b.cur == Db.NA || a.temp == Db.NA || b.temp == Db.NA) continue;
+            boolean flip = (a.plug != 0) != (b.plug != 0);
+            if (dt > (flip ? 45 * 60000L : 3 * 60000L) || Math.abs(a.lvl - b.lvl) > 1 || a.temp < 150 || a.temp > 400 || b.temp < 150 || b.temp > 400) continue;
+            double dI = (u.mA(b.cur) - u.mA(a.cur)) / 1000, dV = (b.volt - a.volt) / 1000.0; // A, V (current positive = charging)
+            if (Math.abs(dI) < 0.5) continue;
+            double R = dV / dI; if (R < 0.02 || R > 0.8) continue;
+            rs.add(R * 1000); when.add(b.wall);
+        }
+        Res r = new Res(); r.n = rs.size(); if (r.n < 5) return r;
+        double[] a = arr(rs); r.mOhm = Analytics.median(a); r.iqr = Analytics.quantile(a, 0.75) - Analytics.quantile(a, 0.25);
+        TreeMap<Long, List<Double>> byDay = new TreeMap<>(); for (int i = 0; i < a.length; i++) byDay.computeIfAbsent(when.get(i) / DAY, k -> new ArrayList<>()).add(a[i]);
+        r.days = byDay.size();
+        if (r.days >= 5 && byDay.lastKey() - byDay.firstKey() >= 14) {
+            double[] x = new double[r.days], y = new double[r.days]; int k = 0; for (Map.Entry<Long, List<Double>> e : byDay.entrySet()) { x[k] = e.getKey(); y[k++] = Analytics.median(arr(e.getValue())); }
+            r.trend30 = Analytics.theilSen(x, y) * 30;
+        }
+        return r;
+    }
+
+    /** First-order thermal model from diagnostic-session samples (20 s rows thinned to >= 4 min apart, within one session). */
+    static Analytics.Thermal thermal(List<Db.S> all, Units u) {
+        List<double[]> pts = new ArrayList<>(); List<Boolean> link = new ArrayList<>(); Db.S kept = null;
+        for (Db.S s : all) {
+            if (s.mode != 2 || s.temp == Db.NA || s.volt == Db.NA || s.cur == Db.NA) continue;
+            if (kept != null && kept.boot == s.boot && s.el - kept.el < 4 * 60000L) continue;
+            boolean ln = kept != null && kept.boot == s.boot && s.el - kept.el <= 15 * 60000L && !pts.isEmpty();
+            if (!pts.isEmpty()) link.set(link.size() - 1, ln);
+            pts.add(new double[]{s.el / 60000.0, s.temp / 10.0, Math.abs(u.mA(s.cur) * s.volt / 1e6)}); link.add(false); kept = s;
+        }
+        int n = pts.size(); double[] t = new double[n], T = new double[n], P = new double[n]; boolean[] l = new boolean[n];
+        for (int i = 0; i < n; i++) { t[i] = pts.get(i)[0]; T[i] = pts.get(i)[1]; P[i] = pts.get(i)[2]; l[i] = link.get(i); }
+        return Analytics.thermal(t, T, P, l);
     }
 
     static Anom anomaly(List<Run> runs, long now, boolean suppressed) {
