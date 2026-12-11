@@ -536,9 +536,11 @@ public class MainActivity extends Activity {
         LinearLayout c = null; double perMin = (r.fit.on - r.fit.off) / 60;
         for (int add : new int[]{3, 6, 10}) {
             int tgt = (int) Math.ceil(nowH) + add; double dh = tgt - nowH; Insights.Plan p = Insights.plan2(r, dh, 1); if (p == null) return; if (c == null) c = card("Can I make it?");
-            double ch = r.chance(dh); String chs = Double.isNaN(ch) ? "" : String.format(Locale.US, " · %.0f%% chance of staying above 10%%", 100 * ch);
-            String cut = p.mid < 10 && perMin > 0.01 ? String.format(Locale.US, " · cut ~%.0f min of screen", Math.ceil((10 - p.mid) / perMin)) : "";
-            Ui.row(this, c, String.format(Locale.US, "Until %02d:00", tgt % 24), String.format(Locale.US, "≈ %.0f%%%s%s", p.mid, chs, cut), p.mid < 10 ? Ui.WARN : p.lo < 10 ? Ui.TXT : Ui.ACC);
+            double ch = r.chance(dh); String chs = Double.isNaN(ch) ? "" : String.format(Locale.US, "%.0f%% chance of staying above 10%%", 100 * ch);
+            String cut = p.mid < 10 && perMin > 0.01 ? String.format(Locale.US, "cut ~%.0f min of screen", Math.ceil((10 - p.mid) / perMin)) : "";
+            int col = p.mid < 10 ? Ui.WARN : p.lo < 10 ? Ui.TXT : Ui.ACC;
+            Ui.row(this, c, String.format(Locale.US, "Until %02d:00", tgt % 24), String.format(Locale.US, "≈ %.0f%%", p.mid), col);
+            String sub = chs + (chs.isEmpty() || cut.isEmpty() ? "" : " · ") + cut; if (!sub.isEmpty()) small(c, sub).setPadding(0, 0, 0, Ui.dp(this, 10));
         }
     }
     void tripCard(Insights.Report r) {
@@ -736,7 +738,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.26");
+        small(this.card(null), "Batter 2.27");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

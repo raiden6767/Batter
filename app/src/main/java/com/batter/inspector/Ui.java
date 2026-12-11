@@ -34,7 +34,20 @@ final class Ui {
         Button b = new Button(c); b.setText(s); b.setAllCaps(false); b.setTextColor(ACC); b.setTextSize(14); b.setBackground(round(CHIP, 12, c)); b.setStateListAnimator(null);
         b.setOnClickListener(v -> r.run()); return b;
     }
-    static Button btnIn(Context c, LinearLayout card, String s, Runnable r) { Button b = btn(c, s, r); card.addView(b, lp(c, -1, dp(c, 46), 10)); return b; }
+    /** A tappable settings row: label on the left, current value on the right ("Reliable mode: off", "Sampling every 30 min · change"). Plain action text stays a button. */
+    static View btnIn(Context c, LinearLayout card, String s, Runnable r) {
+        int i = s.indexOf(": "), j = s.lastIndexOf(" · change");
+        if (i < 0 && j < 0) { Button b = btn(c, s, r); card.addView(b, lp(c, -1, dp(c, 46), 10)); return b; }
+        String k = i >= 0 ? s.substring(0, i) : s.substring(0, j), v = i >= 0 ? s.substring(i + 2) : "Change";
+        if (i >= 0 && v.endsWith(" · change")) v = v.substring(0, v.length() - 9);
+        boolean dim = v.equals("off") || v.equals("not set") || v.equals("Change");
+        LinearLayout row = new LinearLayout(c); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(c, 52));
+        row.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8)); row.setContentDescription(s);
+        row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x334DDBA0), round(CHIP, 12, c), null));
+        TextView a = tv(c, k, 15, TXT, false), b = tv(c, v, 14, dim ? DIM : ACC, !dim); b.setGravity(Gravity.END);
+        row.addView(a, new LinearLayout.LayoutParams(0, -2, 1f)); row.addView(b, new LinearLayout.LayoutParams(-2, -2)); ((LinearLayout.LayoutParams) b.getLayoutParams()).leftMargin = dp(c, 12);
+        row.setClickable(true); row.setOnClickListener(x -> r.run()); card.addView(row, lp(c, -1, -2, 8)); return row;
+    }
     static LinearLayout row(Context c, LinearLayout card, String k, String v, int vcol) {
         LinearLayout r = new LinearLayout(c); r.setOrientation(LinearLayout.HORIZONTAL);
         TextView a = tv(c, k, 14, DIM, false), b = tv(c, v, 14, vcol, true); b.setGravity(Gravity.END);
