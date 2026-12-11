@@ -101,12 +101,18 @@ public class MonitorService extends Service {
         String text = head, big = t;
         try {
             java.util.List<String> ex = Extras.lines(Extras.loadLive(this), Db.get(this).since(now - 3 * 3600000L, false), s, p -> Usage.label(this, p));
-            if (!ex.isEmpty()) { text = ex.get(0); big = String.join("\n", ex) + "\n" + t; }
+            if (!ex.isEmpty()) { text = pretty(ex.get(0)); big = String.join("\n", ex) + "\n" + t; }
         } catch (Exception ignored) { }
         lastText = head + text + big;
         // Short title so lockscreens never truncate the useful part; mode and extra lines go in the body / expanded view.
-        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + head).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(big)).setOngoing(true).setOnlyAlertOnce(true)
+        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle(head).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(big)).setOngoing(true).setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
+    }
+    /** First insight line, made readable on one line: "13.1 %/h · 3 h 5 min at this rate" -> "Draining 13.1 %/h · ~3 h 5 min left". */
+    static String pretty(String l) {
+        if (l.startsWith("+")) return "Charging " + l;
+        if (!l.isEmpty() && Character.isDigit(l.charAt(0))) { l = "Draining " + l; if (l.endsWith(" at this rate")) l = l.replace(" · ", " · ~").replace(" at this rate", " left"); }
+        return l;
     }
     void update() {
         String old = lastText; Notification n = note();
