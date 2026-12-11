@@ -117,7 +117,7 @@ public class PipelineTest {
     @Test public void backtestBeatsFlatRateGuessAndPlanPredictsLevel() {
         long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
         assertNotNull(r.back); assertTrue("skill vs naive " + r.back.skill, r.back.skill > 0.2);
-        r.last = new Db.S(); r.last.lvl = 80; r.habits.hour = 22; r.habits.n = 5; r.habits.hourShare = 4; r.hours = 100;
+        r.last = new Db.S(); r.last.lvl = 80; r.habits.hour = (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) + 6) % 24; r.habits.n = 5; r.habits.hourShare = 4; r.hours = 100;
         Insights.plan(r); assertNotNull(r.plan);
         assertTrue(r.plan.mid < 80 && r.plan.mid > 0 && r.plan.lo <= r.plan.mid && r.plan.hi >= r.plan.mid);
         assertTrue("boot range", r.boot.length >= 20);
