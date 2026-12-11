@@ -25,9 +25,20 @@ final class Insights {
     static final class Audit { double ctrNoise = Double.NaN; int ctrN; double curRatio = Double.NaN; int curSessions; }
     static final class Ocv { double[] v = new double[51]; int[] n = new int[51]; int bins; double at(double lvl) { return v[(int) Math.max(0, Math.min(50, Math.round(lvl / 2)))]; } }
     static final class Health { double indexPct = Double.NaN; int n; double[] rulDays; boolean vsRated; double v1, v2; }
+    static final class Ref { double eff; boolean ok; String verdict; }
+    /** Does the phone's charge counter agree with an external meter? Energy into the battery (counter x mean voltage) over energy the meter saw leaving the charger = charging efficiency, which is physically 0.6-1.0. */
+    static Ref refCheck(double counterMah, double avgV, double meterWh) {
+        Ref r = new Ref(); if (!(counterMah > 0) || !(meterWh > 0)) { r.verdict = "Need a positive counter change and meter reading."; return r; }
+        r.eff = counterMah * avgV / 1000 / meterWh;
+        if (r.eff > 300 || r.eff < 0.003) r.verdict = String.format(Locale.US, "Off by about a factor of 1000 (implied efficiency %.3g): a mAh/µAh unit mix-up. Batter's unit rule should already correct this, so please report it.", r.eff);
+        else if (r.eff > 1.05) r.verdict = String.format(Locale.US, "The counter claims %.0f%% of what the meter measured, which is impossible: it reads high (or the meter was started late).", r.eff * 100);
+        else if (r.eff < 0.6) r.verdict = String.format(Locale.US, "Only %.0f%% reached the counter. Normal losses are 5–30%%, so the counter reads low, or the meter ran past the end of charging.", r.eff * 100);
+        else { r.ok = true; r.verdict = String.format(Locale.US, "Consistent: %.0f%% of the meter's energy reached the battery, inside the normal 60–100%% range for charger, cable and heat losses.", r.eff * 100); }
+        return r;
+    }
     static final class Explain { double hours, obs, base, screen, bright, onOther, off; }
     static final class Suff { double need, d90, horizonH; int hour; boolean calibrated, impossible; }
-    static final class Wear { double perDay, shareHighSoc, shareHeat; double days; }
+    static final class Wear { double perDay, shareHighSoc, shareHeat; double days, fullHPerDay; }
     static final class Res { double mOhm, iqr, trend30 = Double.NaN; int n, days; }
     static final class Plan { int hour; double hours, mid, lo, hi; }
     static final class Trend { double pctPer30d; int n; double cycles; }
@@ -436,7 +447,7 @@ final class Insights {
         Db.S l = Db.get(ctx).last();
         String key = (l == null ? 0 : l.id) + "|" + rev + "|" + P.s(ctx, "xp") + "|" + P.l(ctx, "rated", 0) + "|" + Trial.today();
         if (cache != null && key.equals(cacheKey)) return cache;
-        try { Report r = build(ctx); cache = r; cacheKey = key; return r; }
+        try { long c0 = android.os.Process.getElapsedCpuTime(), n0 = System.nanoTime(); Report r = build(ctx); cache = r; cacheKey = key; P.add(ctx, "nA", 1); P.add(ctx, "msA", (System.nanoTime() - n0) / 1000000); P.add(ctx, "cpuA", android.os.Process.getElapsedCpuTime() - c0); return r; }
         catch (Throwable t) {
             P.add(ctx, "errN", 1); StackTraceElement[] st = t.getStackTrace(); String where = st.length > 0 ? st[0].getFileName() + ":" + st[0].getLineNumber() : "?";
             String msg = t.getClass().getSimpleName() + " at " + where; P.put(ctx, "errLast", msg);
@@ -622,16 +633,17 @@ final class Insights {
 
     /** Relative ageing stress per hour (1.0 = sitting at 50% charge and 25 C): hours x exp(1.5*(SoC-0.5)) x 2^((T-25)/10). Constants are textbook-style heuristics, not measured for this cell. */
     static Wear wear(List<Db.S> all, long now) {
-        double w = 0, w80 = 0, wT = 0, hrs = 0; Db.S p = null;
+        double w = 0, w80 = 0, wT = 0, hrs = 0, full = 0; Db.S p = null;
         for (Db.S b : all) {
             if (p != null && b.boot == p.boot && b.el > p.el && b.wall >= now - 14 * DAY) {
-                double h = Math.min((b.el - p.el) / 3.6e6, 3), soc = (p.lvl + b.lvl) / 2, t = p.temp != Db.NA && b.temp != Db.NA ? (p.temp + b.temp) / 20.0 : 25;
+                double h = Math.min((b.el - p.el) / 3.6e6, 3); if (p.plug != 0 && p.lvl >= 97 && b.plug != 0) full += h;
+                double soc = (p.lvl + b.lvl) / 2, t = p.temp != Db.NA && b.temp != Db.NA ? (p.temp + b.temp) / 20.0 : 25;
                 w += h * stress(soc, t); w80 += h * stress(Math.min(soc, 80), t); wT += h * stress(soc, Math.min(t, 30)); hrs += h;
             }
             p = b;
         }
         Wear o = new Wear(); o.days = hrs / 24; if (hrs < 72) return o;
-        o.perDay = w / hrs; o.shareHighSoc = 1 - w80 / w; o.shareHeat = 1 - wT / w; return o;
+        o.fullHPerDay = full / (hrs / 24); o.perDay = w / hrs; o.shareHighSoc = 1 - w80 / w; o.shareHeat = 1 - wT / w; return o;
     }
     static double stress(double soc, double tC) { return Math.exp(1.5 * (soc / 100 - 0.5)) * Math.pow(2, (tC - 25) / 10); }
 

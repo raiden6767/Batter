@@ -249,7 +249,7 @@ public class PipelineTest {
 
     @Test public void sufficiencyNeedGrowsWithUncertaintyAndHeatPredictionBehaves() {
         long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
-        r.habits.hour = 22; r.habits.n = 6; r.habits.hourShare = 5; r.hours = 100;
+        r.habits.hour = (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) + 6) % 24; r.habits.n = 6; r.habits.hourShare = 5; r.hours = 100; // habit hour is relative to the real clock because sufficiency() reads it
         Insights.Suff a = Insights.sufficiency(r); assertNotNull(a); assertTrue(a.need >= 15 && a.need <= 100 && a.horizonH > 1 && a.horizonH <= 24);
         r.back = new Insights.Backtest(); r.back.nT = 20; r.back.qLo = -0.3; r.back.qHi = 0.2; Insights.Suff b = Insights.sufficiency(r); r.back.qLo = -0.6; Insights.Suff c2 = Insights.sufficiency(r);
         assertTrue(b.calibrated && c2.need >= b.need); r.habits.n = 1; assertNull(Insights.sufficiency(r));

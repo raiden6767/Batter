@@ -160,6 +160,12 @@ public class MainActivity extends Activity {
     void fillNow(Insights.Report r) {
         dyn.removeAllViews(); liveUpdate();
         LinearLayout prev = content; content = dyn;
+        if (!P.b(this, "onb", false)) {
+            LinearLayout c = card("Welcome");
+            line(c, "Batter watches your battery quietly and learns your habits. The first estimate is a typical-phone guess; it turns into yours after about a day of use, and the Insights tab opens up over the first few weeks.", Ui.TXT);
+            small(c, "Nothing leaves your phone. For the best results, grant usage access (Device tab) and leave Batter's background restrictions off.");
+            Ui.btnIn(this, c, "Got it", () -> { P.put(this, "onb", true); select(0, true); });
+        }
         if (r.learnHave < r.learnNeed || r.runsHave < r.runsNeed) {
             LinearLayout c = card("Learning period");
             line(c, "Batter learns your normal charging and drain locally. Personal estimates and alerts only appear once there is enough evidence, so early numbers stay provisional.", Ui.TXT);
@@ -273,7 +279,9 @@ public class MainActivity extends Activity {
             if (h.rulDays != null) line(c, String.format(Locale.US, "At the current fade (square-root-of-time law) it would be 10%% below that in about %s (likely %s–%s).", months(h.rulDays[0]), months(h.rulDays[1]), months(h.rulDays[2])), Ui.TXT);
             small(c, String.format(Locale.US, "Window %.2f–%.2f V%s, with the resistive drop removed. Needs no full charge. Relative to when Batter started, not to the factory rating.", h.v1, h.v2, r.ocv != null && r.ocv.bins > 0 ? " from this phone's learned open-circuit curve" : " (default; the curve is not learned yet)"));
         } else small(c, "Needs about 8 partial charges over 3+ weeks, with a working charge counter" + (h == null ? "." : " (" + h.n + " usable so far)."));
+        if (Build.VERSION.SDK_INT >= 34) { int soh = getSystemService(BatteryManager.class).getIntProperty(10 /* BATTERY_PROPERTY_STATE_OF_HEALTH */); if (soh > 0 && soh <= 100) line(c, "Android reports this battery's state of health as " + soh + "%" + (h != null && !Double.isNaN(h.indexPct) ? String.format(Locale.US, " (Batter's own measure, relative to its first weeks: %.0f%%). The two use different baselines, so compare their direction, not their value.", h.indexPct) : "."), Ui.TXT); }
         Insights.Wear w = r.wear;
+        if (w != null && w.fullHPerDay >= 2) line(c, String.format(Locale.US, "You spend about %.1f h a day plugged in at 97–100%%. Unplugging earlier, or a charge limit if your phone has one (many offer 80%% or an adaptive mode), reduces that wear.", w.fullHPerDay), Ui.WARN);
         if (w != null && w.perDay > 0) {
             line(c, String.format(Locale.US, "Ageing stress: %.1f× the gentlest case (50%% charge, 25 °C), last %.0f days.", w.perDay, w.days), Ui.TXT);
             small(c, String.format(Locale.US, "Sitting above 80%% accounts for about %.0f%% of it; heat above 30 °C about %.0f%%. Heuristic formula (charge level × Arrhenius-style heat factor), not measured for your cell.", Math.max(0, w.shareHighSoc) * 100, Math.max(0, w.shareHeat) * 100));
@@ -555,6 +563,7 @@ public class MainActivity extends Activity {
         Ui.btnIn(this, c, "Open Android battery usage", () -> open(Intent.ACTION_POWER_USAGE_SUMMARY, null));
 
         overheadCard(r);
+        refCard();
 
         c = card("Settings");
         Ui.row(this, c, "Base sampling interval", P.l(this, "base", 30) + " min", Ui.TXT);
@@ -572,6 +581,8 @@ public class MainActivity extends Activity {
         line(c, "Everything stays on this phone. Batter has no internet permission, no accounts and no analytics. Raw samples are kept 45 days (diagnostics 7 days); sessions and your choices are kept until you reset.", Ui.TXT);
         Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
         if (P.l(this, "errN", 0) > 0) line(c, "Internal errors caught: " + P.l(this, "errN", 0) + " (last: " + P.s(this, "errLast") + "). Batter kept working using the last good analysis.", Ui.WARN);
+        Ui.btnIn(this, c, "Share anonymised research export", this::exportResearch);
+        small(c, "For battery research: raw sensor values only, hours since the first row instead of dates, no app names, no brightness, no account. You see the file before anything leaves the phone.");
         Ui.btnIn(this, c, "Restore from a Batter CSV export…", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 77));
         Ui.btnIn(this, c, "Reset all Batter data…", () -> new AlertDialog.Builder(this).setTitle("Reset everything?").setMessage("Deletes all samples, sessions, learned profiles, decisions and settings, and restarts learning from zero.")
                 .setPositiveButton("Reset", (d, w) -> Collector.IO.execute(() -> {
@@ -579,7 +590,25 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.0 · passive-first battery intelligence");
+        c = card("Privacy");
+        line(c, "Everything stays on this phone. Batter has no internet permission, no account, no ads and no analytics, so it cannot send data anywhere.", Ui.TXT);
+        small(c, "Permissions: usage access (which app was in front, for per-app drain), notifications (alerts and tips), connection type (Wi-Fi vs mobile, never the network name), and an optional foreground service for Reliable mode. Export and Share only run when you press them.");
+        Ui.btnIn(this, c, "Share a summary report", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Battery report").putExtra(Intent.EXTRA_TEXT, report(r)), "Share report")));
+        small(this.card(null), "Batter 2.6 · passive-first battery intelligence");
+    }
+
+    /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
+    String report(Insights.Report r) {
+        StringBuilder b = new StringBuilder("Battery report (" + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()) + ")\n");
+        b.append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(", Android ").append(Build.VERSION.RELEASE).append("\n");
+        b.append(String.format(Locale.US, "Observed %d days, %d samples.\n", r.daysOfData, r.nSamples));
+        if (!Double.isNaN(r.cycles)) b.append(String.format(Locale.US, "Estimated charge cycles so far: %.0f\n", r.cycles));
+        if (r.health != null && !Double.isNaN(r.health.indexPct)) b.append(String.format(Locale.US, "Capacity index (vs first weeks): %.0f%% from %d partial charges\n", r.health.indexPct, r.health.n));
+        if (!Double.isNaN(r.cap.med)) b.append(String.format(Locale.US, "Measured capacity: %.0f mAh (likely %.0f-%.0f)%s\n", r.cap.med, r.cap.lo, r.cap.hi, Double.isNaN(r.rated) ? "" : String.format(Locale.US, " vs rated %.0f", r.rated)));
+        if (r.res != null && r.res.mOhm > 0) b.append(String.format(Locale.US, "Internal resistance: about %.0f mOhm\n", r.res.mOhm));
+        if (!Double.isNaN(r.fit.on) && !Double.isNaN(r.fit.off)) b.append(String.format(Locale.US, "Typical drain: %.1f %%/h screen on, %.2f %%/h screen off\n", r.fit.on, r.fit.off));
+        if (r.wear != null && r.wear.days > 0) b.append(String.format(Locale.US, "Ageing stress: %.1fx the gentlest case; %.1f h/day at 97-100%% plugged in\n", r.wear.perDay, r.wear.fullHPerDay));
+        return b.append("Measured by Batter from the phone's own fuel gauge; not laboratory data.").toString();
     }
 
     void overheadCard(Insights.Report r) {
@@ -589,13 +618,17 @@ public class MainActivity extends Activity {
             long n = P.l(this, "n" + m, 0); if (n == 0) continue; long ms = P.l(this, "ms" + m, 0), cpu = P.l(this, "cpu" + m, 0); totRuns += n; totCpu += cpu;
             Ui.row(this, c, nm[m] + " · " + n + " runs", String.format(Locale.US, "%.0f ms wall · %.0f ms CPU each", ms / (double) n, cpu / (double) n), Ui.TXT);
         }
+        long nA = P.l(this, "nA", 0), cpuA = P.l(this, "cpuA", 0); totCpu += cpuA;
+        if (nA > 0) Ui.row(this, c, "Analysis · " + nA + " runs", String.format(Locale.US, "%.0f ms wall · %.0f ms CPU each", P.l(this, "msA", 0) / (double) nA, cpuA / (double) nA), Ui.TXT);
         if (totRuns == 0) small(c, "No samples measured yet.");
         double days = Math.max(1 / 24.0, (System.currentTimeMillis() - P.l(this, "since", System.currentTimeMillis())) / 86400000.0);
         long db = 0; for (String s : new String[]{"", "-wal", "-shm"}) db += getDatabasePath(Db.FILE + s).length();
         Ui.row(this, c, "Total CPU used so far", String.format(Locale.US, "%.1f s (≈ %.1f s/day)", totCpu / 1000.0, totCpu / 1000.0 / days), Ui.TXT);
+        double capMah = !Double.isNaN(r.rated) ? r.rated : !Double.isNaN(r.cap.med) ? r.cap.med : 4000, perDayS = totCpu / 1000.0 / days;
+        Ui.row(this, c, "Energy, upper bound", String.format(Locale.US, "< %.2f mAh/day (< %.3f%% of the battery)", perDayS * 1.5 / 3.85 / 3.6, perDayS * 1.5 / 3.85 / 3.6 / capMah * 100), Ui.ACC);
         Ui.row(this, c, "Database", String.format(Locale.US, "%.0f KB · %d samples", db / 1024.0, r.nSamples), Ui.TXT);
         Ui.row(this, c, "Resident process in passive mode", "none", Ui.ACC);
-        small(c, "Measured directly: CPU time per sample, runs and storage. Not measurable by an ordinary app: Batter's exact energy use. Android's own battery usage screen shows its estimate for Batter, and you can compare modes there.");
+        small(c, "Measured directly: CPU time per run and storage. The energy line assumes every CPU second drew 1.5 W (a busy performance core), so it is a ceiling for the CPU part only; it excludes radio or wake-up overhead, which an app cannot measure. The 'Batter's own cost (Reliable mode)' experiment measures the real difference from battery drain.");
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -603,6 +636,37 @@ public class MainActivity extends Activity {
         final Uri u = data.getData();
         bg(() -> { try (java.io.InputStream in = getContentResolver().openInputStream(u)) { String csv = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8); CsvIO.Parsed p = CsvIO.parse(csv); int n = Collector.restore(this, p); return n < 0 ? "Not restored: Batter already has data (or the file has no usable rows)." : "Restored " + n + " samples" + (p.skipped > 0 ? " (" + p.skipped + " lines skipped; older exports lack raw columns)" : "") + "."; } catch (Exception e) { return "Could not read that file."; } },
            msg -> { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); select(tab, true); });
+    }
+
+    void exportResearch() {
+        bg(() -> {
+            Units u = new Units(this); List<Db.S> rows = new ArrayList<>(); for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) rows.add(s);
+            return CsvIO.research(rows, "device: " + Build.MANUFACTURER + " " + Build.MODEL + "\nandroid_sdk: " + Build.VERSION.SDK_INT + "\nbatter: 2.6\nunits: cur_div=" + u.curDiv + " sign=" + u.sgn + " chg_div=" + u.chgDiv + "\nrated_mah: " + (Double.isNaN(Insights.get(this).rated) ? "" : (long) Insights.get(this).rated));
+        }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter research export").putExtra(Intent.EXTRA_TEXT, csv), "Share research export")));
+    }
+
+    /** Cross-check the charge counter against a USB power meter's Wh for one charge. */
+    void refCard() {
+        LinearLayout c = card("Check against a USB power meter");
+        small(c, "Optional. Plug in through a USB meter (reset to 0), charge for at least 15 percentage points, then enter the Wh it shows. Batter compares that with what its own charge counter says went into the battery.");
+        final Db.Sess s = Db.get(this).lastSess() != null && Db.get(this).lastSess().type == 1 ? Db.get(this).lastSess() : null; List<Db.Sess> cs = Db.get(this).sessions(System.currentTimeMillis() - 7 * 86400000L, 1);
+        final Db.Sess ch = cs.isEmpty() ? null : cs.get(cs.size() - 1);
+        if (ch == null || ch.c0 == Db.NA || ch.c1 == Db.NA || ch.l1 - ch.l0 < 15) { small(c, "No suitable charge in the last 7 days yet (needs a charge counter and 15+ points)."); }
+        else {
+            line(c, String.format(Locale.US, "Latest charge: %.0f%% → %.0f%%, %s.", ch.l0, ch.l1, Ui.ago(System.currentTimeMillis() - ch.t1)), Ui.TXT);
+            Ui.btnIn(this, c, "Enter meter reading (Wh)…", () -> {
+                EditText e = new EditText(this); e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setHint("e.g. 14.2");
+                new AlertDialog.Builder(this).setTitle("Meter energy for that charge (Wh)").setView(e).setPositiveButton("Check", (d, w) -> {
+                    try {
+                        double wh = Double.parseDouble(e.getText().toString().trim()); Units u = new Units(this); double mAh = u.mAh(ch.c1) - u.mAh(ch.c0), v = 0; int n = 0;
+                        for (Db.S x : Db.get(this).since(ch.t0, true)) if (x.wall <= ch.t1 && x.volt != Db.NA) { v += x.volt / 1000.0; n++; }
+                        Insights.Ref r = Insights.refCheck(mAh, n > 0 ? v / n : 3.85, wh); P.put(this, "refTxt", r.verdict); P.put(this, "refOk", r.ok);
+                    } catch (Exception ex) { P.put(this, "refTxt", "Could not read that number."); }
+                    select(tab, true);
+                }).setNegativeButton("Cancel", null).show();
+            });
+        }
+        if (!P.s(this, "refTxt").isEmpty()) line(c, P.s(this, "refTxt"), P.b(this, "refOk", false) ? Ui.ACC : Ui.WARN);
     }
 
     void export() {
