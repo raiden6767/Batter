@@ -2,18 +2,24 @@ import React from 'react';
 import {AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {theme, W, H, FPS} from './theme';
 import {Line, words} from './time';
-import dims from '../public/cards/dims.json';
+import t0j from '../public/tabs/tab0.json';
+import t1j from '../public/tabs/tab1.json';
+import t3j from '../public/tabs/tab3.json';
+import t4j from '../public/tabs/tab4.json';
+const TABJ: Record<number, {y: number; h: number}[]> = {0: t0j, 1: t1j, 3: t3j, 4: t4j};
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 export const ease = (f: number, a: number, b: number, e = theme.ease.out) => interpolate(f, [a, b], [0, 1], {...clamp, easing: e});
 
 /* ---------- world: ground, grade, grain, vignette ---------- */
+const SEC: [number, number[]][] = [[0, [59, 229, 159]], [22.5, [60, 140, 255]], [33.5, [150, 110, 255]], [46, [30, 200, 210]], [59, [245, 165, 36]], [76, [59, 229, 159]]];
+const secColor = (t: number) => { let c = SEC[0][1]; for (let i = 1; i < SEC.length; i++) { const k = Math.min(1, Math.max(0, (t - SEC[i][0]) / 1.2)); c = c.map((v, j) => v + (SEC[i][1][j] - v) * k); } return c.map(Math.round); };
 export const Ground: React.FC = () => {
-  const f = useCurrentFrame();
+  const f = useCurrentFrame(); const col = secColor(f / FPS);
   const d1 = Math.sin(f / 90) * 60, d2 = Math.cos(f / 110) * 50;
   return (
     <AbsoluteFill style={{background: theme.c.bg}}>
-      <div style={{position: 'absolute', width: 1500, height: 1500, borderRadius: '50%', top: -700, left: -250 + d1, background: 'radial-gradient(circle, rgba(59,229,159,0.20), transparent 62%)'}} />
+      <div style={{position: 'absolute', width: 1500, height: 1500, borderRadius: '50%', top: -700, left: -250 + d1, background: `radial-gradient(circle, rgba(${col[0]},${col[1]},${col[2]},0.20), transparent 62%)`}} />
       <div style={{position: 'absolute', width: 1300, height: 1300, borderRadius: '50%', bottom: -700, right: -380 - d2, background: 'radial-gradient(circle, rgba(34,120,200,0.18), transparent 64%)'}} />
     </AbsoluteFill>
   );
@@ -48,11 +54,15 @@ export const Caption: React.FC<{ls: Line[]; t0: number; y?: number; size?: numbe
 /* ---------- the real UI, magnified: a camera on a window of the rendered app screen ---------- */
 type Enter = 'rise' | 'crash' | 'cont' | 'left' | 'right';
 const TABH: Record<number, number> = {0: 4917, 1: 6887, 3: 6990, 4: 3910};
-export const TabShot: React.FC<{tab: number; y0: number; y1: number; focus: [number, number]; z: [number, number]; enter: Enter; hold?: boolean; dim?: boolean; bg: number; cy?: number}> = ({tab, y0, y1, focus, z, enter, hold, dim = true, bg, cy = 1100}) => {
+export const TabShot: React.FC<{tab: number; y0: number; y1: number; focus: [number, number]; z: [number, number]; enter: Enter; hold?: boolean; dim?: boolean; bg: number; cy?: number}> = ({tab, y0, y1, focus, z, enter, hold, dim = true, bg, cy = 1010}) => {
   const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig();
   const ch = y1 - y0; const Wh = ch > 1000 ? ch + 60 : Math.min(1380, Math.max(ch + 700, 1100));
-  let ya = Math.max(0, y0 - (Wh - ch) / 2); let yb = Math.min(TABH[tab], ya + Wh); ya = Math.max(0, yb - Wh);
-  const s = Math.min(1040 / 1179, 1240 / (yb - ya)); const wpx = 1179 * s; const hpx = (yb - ya) * s;
+  const ctx = (Wh - ch) / 2; const items = TABJ[tab]; const starts = items.map((i) => i.y - 10); const ends = items.map((i) => i.y + i.h + 10);
+  // window edges snap inward to whole-card boundaries, so no card is cut mid-row
+  let ya = Math.min(y0 - 10, Math.min(...starts.filter((v) => v >= y0 - ctx).concat([y0 - 10])));
+  let yb = Math.max(y1 + 10, Math.max(...ends.filter((v) => v <= y1 + ctx).concat([y1 + 10])));
+  ya = Math.max(0, ya); yb = Math.min(TABH[tab], yb);
+  const s = Math.min(1040 / 1179, 1140 / (yb - ya)); const wpx = 1179 * s; const hpx = (yb - ya) * s;
   const body = D - (hold ? 0 : 8);
   const zoom = z[0] + (z[1] - z[0]) * ease(f, 0, body, theme.ease.inOut);
   const e = enter === 'cont' ? 1 : ease(f, 0, 10);
@@ -81,6 +91,16 @@ export const TabShot: React.FC<{tab: number; y0: number; y1: number; focus: [num
   );
 };
 
+/* ---------- a value pulled off the real card, big enough to read on a phone ---------- */
+export const Chip: React.FC<{text: string; at: number; t0: number; y?: number}> = ({text, at, t0, y = 1688}) => {
+  const f = useCurrentFrame(); const p = spring({frame: f - (at - t0) * FPS, fps: FPS, config: theme.spring.snappy});
+  return (
+    <div style={{position: 'absolute', left: 0, width: W, top: y, display: 'flex', justifyContent: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 40}px) scale(${0.9 + 0.1 * p})`}}>
+      <div style={{maxWidth: 960, textAlign: 'center', padding: '22px 42px', borderRadius: 999, background: 'rgba(6,22,16,0.92)', boxShadow: `0 0 0 2.5px ${theme.c.green}, 0 24px 60px rgba(0,0,0,0.6)`, fontFamily: theme.font, fontWeight: 700, fontSize: 50, lineHeight: 1.15, letterSpacing: -0.8, color: theme.c.ink}}>{text}</div>
+    </div>
+  );
+};
+
 /* ---------- hook: the number that lies, then the phone dies ---------- */
 export const Hook: React.FC<{t0: number; l1: Line; die: number; end: number; cap: Line[]}> = ({t0, l1, die, end, cap}) => {
   const f = useCurrentFrame(); const t = t0 + f / FPS;
@@ -105,6 +125,10 @@ export const Hook: React.FC<{t0: number; l1: Line; die: number; end: number; cap
       )}
       {dead && (
         <svg width={W} height={H} style={{position: 'absolute'}}>
+          <g opacity={0.55 + 0.35 * Math.max(0, Math.sin((t - die) * 9) * Math.exp(-((t - die) % 0.62) * 3))} transform={`translate(0 ${-110})`}>
+            <rect x={250} y={1010} width={520} height={190} rx={34} fill="none" stroke={theme.c.red} strokeWidth={9} />
+            <rect x={780} y={1065} width={26} height={80} rx={8} fill={theme.c.red} />
+          </g>
           <path d="M 80 1000 C 260 1000, 300 1150, 420 1150 S 560 900, 700 900 S 880 1010, 1000 960" fill="none" stroke={theme.c.green} strokeWidth={10} strokeLinecap="round" pathLength={1} strokeDasharray={1} strokeDashoffset={1 - lineP} style={{filter: `drop-shadow(0 0 18px ${theme.c.green})`}} />
         </svg>
       )}
@@ -118,29 +142,29 @@ const COL = {g: theme.c.green, a: theme.c.amber, d: theme.c.dim};
 export const Table: React.FC<{t0: number; rows: {label: string; at: number; cells: [Cell, Cell, Cell]; cellAt?: [number, number, number]}[]; head: number; ls: Line[]; lit: number}> = ({t0, rows, head, ls, lit}) => {
   const f = useCurrentFrame(); const t = t0 + f / FPS;
   const pop = (at: number) => spring({frame: f - (at - t0) * FPS, fps: FPS, config: theme.spring.snappy});
-  const X = [60, 400, 614, 828]; const CW = 192; const top = 600; const RH = 150;
+  const X = [60, 400, 614, 828]; const CW = 192; const top = 540; const RH = 160;
   const hp = pop(head);
   return (
     <>
       <Caption ls={ls} t0={t0} y={150} size={64} emph={['estimate', 'ads', 'cannot', 'scored']} />
-      <div style={{position: 'absolute', top, left: 0, width: W, opacity: hp, transform: `translateY(${(1 - hp) * 30}px)`, fontFamily: theme.font, fontSize: 25, fontWeight: 600, color: theme.c.dim, lineHeight: 1.2}}>
+      <div style={{position: 'absolute', top: top, left: 0, width: W, opacity: hp, transform: `translateY(${(1 - hp) * 30}px)`, fontFamily: theme.font, fontSize: 25, fontWeight: 600, color: theme.c.dim, lineHeight: 1.2}}>
         {['Built-in battery screen', 'AccuBattery / Battery Guru', 'Batter'].map((h, i) => (
-          <div key={h} style={{position: 'absolute', left: X[i + 1], width: CW, textAlign: 'center', color: i === 2 ? theme.c.green : theme.c.dim, fontWeight: i === 2 ? 800 : 600, fontSize: i === 2 ? 34 : 25}}>{h}</div>
+          <div key={h} style={{position: 'absolute', left: X[i + 1], width: CW, textAlign: 'center', color: i === 2 ? theme.c.green : theme.c.dim, fontWeight: i === 2 ? 800 : 600, fontSize: i === 2 ? 38 : 27}}>{h}</div>
         ))}
       </div>
       {rows.map((r, i) => {
         const p = pop(r.at); const y = top + 100 + i * RH;
         return (
           <div key={r.label} style={{position: 'absolute', top: y, left: 40, width: W - 80, height: RH - 18, borderRadius: 26, background: 'rgba(255,255,255,0.045)', opacity: Math.min(1, p * 1.5), transform: `translateY(${(1 - p) * 40}px)`, fontFamily: theme.font, boxShadow: i === lit ? `0 0 0 2px ${theme.c.amber}` : 'none'}}>
-            <div style={{position: 'absolute', left: 20, top: 0, height: '100%', width: 320, display: 'flex', alignItems: 'center', fontSize: 33, fontWeight: 650, color: theme.c.ink, lineHeight: 1.15}}>{r.label}</div>
+            <div style={{position: 'absolute', left: 20, top: 0, height: '100%', width: 320, display: 'flex', alignItems: 'center', fontSize: 36, fontWeight: 650, color: theme.c.ink, lineHeight: 1.15}}>{r.label}</div>
             {r.cells.map((c, j) => {
               const cp = r.cellAt ? pop(r.cellAt[j]) : 1;
-              return <div key={j} style={{position: 'absolute', left: X[j + 1] - 40, top: 14, width: CW, height: RH - 46, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', borderRadius: 18, fontSize: j === 2 ? 32 : 29, fontWeight: j === 2 ? 800 : 650, color: COL[c[1]], opacity: cp, transform: `scale(${0.85 + 0.15 * cp})`, background: j === 2 && c[1] === 'g' ? 'rgba(59,229,159,0.13)' : j === 2 && c[1] === 'a' ? 'rgba(245,165,36,0.13)' : 'transparent'}}>{c[0]}</div>;
+              return <div key={j} style={{position: 'absolute', left: X[j + 1] - 40, top: 14, width: CW, height: RH - 46, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', borderRadius: 18, fontSize: j === 2 ? 35 : 31, fontWeight: j === 2 ? 800 : 650, color: COL[c[1]], opacity: cp, transform: `scale(${0.85 + 0.15 * cp})`, background: j === 2 && c[1] === 'g' ? 'rgba(59,229,159,0.13)' : j === 2 && c[1] === 'a' ? 'rgba(245,165,36,0.13)' : 'transparent'}}>{c[0]}</div>;
             })}
           </div>
         );
       })}
-      <div style={{position: 'absolute', left: 60, top: 600 + 100 + rows.length * RH + 6, fontFamily: theme.font, fontSize: 24, color: theme.c.dim, opacity: hp * 0.8}}>Other apps' columns come from their public descriptions, not from tests.</div>
+      <div style={{position: 'absolute', left: 60, top: 540 + 100 + rows.length * RH + 8, fontFamily: theme.font, fontSize: 28, color: theme.c.dim, opacity: hp * 0.9}}>Other apps' columns come from their public descriptions, not from tests.</div>
     </>
   );
 };
@@ -153,8 +177,8 @@ export const Wordmark: React.FC<{ls: Line[]; t0: number}> = ({ls, t0}) => {
   return (
     <AbsoluteFill style={{alignItems: 'center', justifyContent: 'center', opacity: 1 - 0.7 * out}}>
       <div style={{transform: `scale(${drift * (1 + (1 - e) * 2.4)})`, opacity: Math.min(1, e * 4), fontFamily: theme.font, fontWeight: 800, fontSize: 285, letterSpacing: -12, color: theme.c.green, textShadow: `0 0 90px rgba(59,229,159,0.35)`, lineHeight: 1}}>Batter</div>
-      <div style={{marginTop: 40, fontFamily: theme.font, fontWeight: 550, fontSize: 44, color: theme.c.ink, opacity: sub, transform: `translateY(${(1 - sub) * 18}px)`}}>A prototype. Private by design.</div>
-      <div style={{marginTop: 22, fontFamily: theme.font, fontWeight: 500, fontSize: 28, color: theme.c.dim, opacity: sub * 0.85}}>Screens in this film use demo data.</div>
+      <div style={{marginTop: 40, fontFamily: theme.font, fontWeight: 600, fontSize: 58, color: theme.c.ink, opacity: sub, transform: `translateY(${(1 - sub) * 18}px)`}}>A prototype. Private by design.</div>
+      <div style={{marginTop: 22, fontFamily: theme.font, fontWeight: 500, fontSize: 38, color: theme.c.dim, opacity: sub * 0.9}}>Screens in this film use demo data.</div>
     </AbsoluteFill>
   );
 };
