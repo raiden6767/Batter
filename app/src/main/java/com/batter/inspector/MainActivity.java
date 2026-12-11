@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         Collector.IO.execute(() -> { Collector.sample(this, Collector.UI); SampleJob.ensure(this); Trial.applySelf(this); }); // queued ahead of any report build (single IO thread)
+        PowerReceiver.arm(this);
         if (P.b(this, "reliable", false)) MonitorService.start(this, 0);
         select(tab, true); h.postDelayed(liveTick, 3000);
     }
@@ -692,7 +693,9 @@ public class MainActivity extends Activity {
         Ui.row(this, c, "Sampling", "adaptive · every " + P.l(this, "nd", 30) + " min now", Ui.TXT);
         Ui.row(this, c, "Gaps in last 48 h", r.gaps48 == 0 ? "none" : r.gaps48 + " (" + String.format(Locale.US, "%.1f h", r.gapHours48) + ")", r.gaps48 >= 3 ? Ui.WARN : Ui.TXT);
         Ui.row(this, c, "Background restriction", restricted ? "RESTRICTED" : "not restricted", restricted ? Ui.BAD : Ui.ACC);
-        Ui.row(this, c, "Battery optimisation", pm.isIgnoringBatteryOptimizations(getPackageName()) ? "exempt" : "default", Ui.TXT);
+        final boolean ex = pm.isIgnoringBatteryOptimizations(getPackageName());
+        Ui.row(this, c, "Battery optimisation", ex ? "exempt" : "default", ex ? Ui.ACC : Ui.WARN);
+        if (!ex) Ui.btnIn(this, c, "Stop Android pausing Batter", () -> { try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + getPackageName()))); } catch (Exception e) { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } });
         small(c, "Reliable mode keeps a small notification and records screen, plug and each percent drop. It costs almost nothing and fixes most “monitoring stopped” cases.");
         String oem = Build.MANUFACTURER.toLowerCase(Locale.ROOT);
         String tip = oem.contains("vivo") || oem.contains("iqoo") ? "On vivo/iQOO: Settings → Battery → Background power consumption management → Batter → Allow high background power consumption. Also lock Batter in the recents screen."
@@ -733,7 +736,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.24");
+        small(this.card(null), "Batter 2.25");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

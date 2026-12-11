@@ -27,6 +27,7 @@ public class SampleJob extends JobService {
 
     @Override public boolean onStartJob(JobParameters p) {
         final Context c = getApplicationContext();
+        PowerReceiver.arm(c);
         schedule(c, 45, false); // safety net in case this run dies; replaced below
         Collector.IO.execute(() -> {
             try {
