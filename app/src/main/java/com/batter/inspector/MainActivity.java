@@ -353,7 +353,7 @@ public class MainActivity extends Activity {
                 if (i > 0) { Db.S p = ss.get(i - 1); brk[i] = s.boot != p.boot || s.wall - p.wall > 3 * 3600000L; if (p.plug != 0 && !brk[i]) sh.add(new long[]{p.wall, s.wall}); }
             }
             long[] sa = new long[sh.size()], sb = new long[sh.size()]; for (int i = 0; i < sa.length; i++) { sa[i] = sh.get(i)[0]; sb[i] = sh.get(i)[1]; }
-            Ui.Chart ch = new Ui.Chart(this); ch.set(t0, t1, t, y, brk, sa, sb); c.addView(ch, Ui.lp(this, -1, Math.max(Ui.dp(this, 190), (int) (getResources().getDisplayMetrics().heightPixels * 0.29f)), 8)); // sized to the screen so the cards below still fit
+            Ui.Chart ch = new Ui.Chart(this); ch.set(t0, t1, t, y, brk, sa, sb); c.addView(ch, Ui.lp(this, -1, Math.max(Ui.dp(this, 190), (int) (getResources().getDisplayMetrics().heightPixels * 0.31f)), 8)); // sized to the screen so the cards below still fit
         }
         c = card("Drain rate");
         Analytics.Fit f = r.fit; double mx = Math.max(1, Math.max(Double.isNaN(f.on) ? 0 : f.on, Double.isNaN(f.off) ? 0 : f.off));
@@ -669,7 +669,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.14");
+        small(this.card(null), "Batter 2.15");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
