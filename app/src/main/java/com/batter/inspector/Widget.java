@@ -46,20 +46,3 @@ public class Widget extends AppWidgetProvider {
 
     @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { Collector.IO.execute(() -> update(c)); }
 }
-
-/** Larger widget with the 24 h chart; shares Widget.update. */
-class WidgetLarge extends AppWidgetProvider {
-    @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { Collector.IO.execute(() -> Widget.update(c)); }
-}
-
-/** Quick Settings tile: shows time left when the shade is opened. */
-class BatterTile extends TileService {
-    @Override public void onStartListening() {
-        Tile t = getQsTile(); if (t == null) return;
-        Collector.IO.execute(() -> { String[] s = Widget.summary(this); t.setLabel(s[0]); t.setSubtitle(s[1]); t.setState(Tile.STATE_ACTIVE); t.updateTile(); });
-    }
-    @Override public void onClick() {
-        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (android.os.Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 6, i, PendingIntent.FLAG_IMMUTABLE)); else startActivityAndCollapse(i);
-    }
-}
