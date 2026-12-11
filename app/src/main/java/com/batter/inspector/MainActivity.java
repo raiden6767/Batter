@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
         boolean b = arm.equals("B"), done = p.done.contains(Trial.today());
         line(c, b ? "Today: " + p.armB : "Today: leave everything as you normally do.", b ? Ui.WARN : Ui.TXT);
         if (p.key.equals("self")) small(c, "Automatic: Batter flips its own mode by itself; there is nothing for you to do.");
-        else if (b && !done) Ui.btnIn(this, c, "Done: I'm following it today", () -> { Trial.confirmToday(this); select(0, true); });
+        else if (b && !done) Ui.btnIn(this, c, "I'm following it today", () -> { Trial.confirmToday(this); select(0, true); });
         else if (b) small(c, "Confirmed for today. Thank you.");
         Ui.btnIn(this, c, "Stop this experiment", () -> { Trial.cancel(this); select(0, true); });
     }
@@ -252,8 +252,8 @@ public class MainActivity extends Activity {
         line(c, "Test whether a setting really helps your battery. Batter alternates days with and without it for 12 days, then compares the drain.", Ui.DIM);
         if (p != null) line(c, "Running: " + p.title + " (" + Math.max(0, Math.min(2 * p.pairs, Trial.today() - p.start)) + " of " + 2 * p.pairs + " days done). Today's instruction is on the Now tab.", Ui.WARN);
         else {
-            for (String[] x : Trial.PRESETS) Ui.btnIn(this, c, "Test: " + x[1], () -> { Trial.start(this, x[0], x[1], x[2], null, 6); Toast.makeText(this, "Started. Check the Now tab each morning.", Toast.LENGTH_LONG).show(); select(3, true); });
-            for (Insights.AppA a : r.apps) { if (a.hours < 1.5) continue; final String lab = Usage.label(this, a.pkg); Ui.btnIn(this, c, "Test: restrict " + lab, () -> { Trial.start(this, "app", "Restrict " + lab, "Set " + lab + " to Restricted background usage all day (Android app settings → Battery)", a.pkg, 6); select(3, true); }); break; }
+            for (String[] x : Trial.PRESETS) Ui.btnIn(this, c, "Test " + x[1], () -> { Trial.start(this, x[0], x[1], x[2], null, 6); Toast.makeText(this, "Started. Check the Now tab each morning.", Toast.LENGTH_LONG).show(); select(3, true); });
+            for (Insights.AppA a : r.apps) { if (a.hours < 1.5) continue; final String lab = Usage.label(this, a.pkg); Ui.btnIn(this, c, "Test restricting " + lab, () -> { Trial.start(this, "app", "Restrict " + lab, "Set " + lab + " to Restricted background usage all day (Android app settings → Battery)", a.pkg, 6); select(3, true); }); break; }
         }
         String h = P.s(this, "xpHist"); if (!h.isEmpty()) { small(c, "Past results"); for (String l : h.split("\n")) { if (!l.isEmpty()) line(c, l, Ui.TXT); } }
     }

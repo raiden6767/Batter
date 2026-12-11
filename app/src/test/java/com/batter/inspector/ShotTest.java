@@ -50,7 +50,13 @@ public class ShotTest {
         android.content.Intent bi = new android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).putExtra("level", (int) Math.round(ls.lvl)).putExtra("scale", 100).putExtra("plugged", 0).putExtra("status", 3).putExtra("voltage", ls.volt == Db.NA ? 3912 : (int) ls.volt).putExtra("temperature", ls.temp == Db.NA ? 312 : (int) ls.temp).putExtra("health", 2);
         ctx.sendStickyBroadcast(bi); android.os.BatteryManager bm = ctx.getSystemService(android.os.BatteryManager.class);
         org.robolectric.Shadows.shadowOf(bm).setIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW, -412000); org.robolectric.Shadows.shadowOf(bm).setIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER, 2_900_000);
+        Db dbx = Db.get(ctx); // demo events so the tracking-health card has something to show
+        dbx.event("gap", now - 30 * 3600000L, 4 * 3600000L, "No sample for 240 min (Doze, battery restrictions or app not running)");
+        dbx.event("gap", now - 80 * 3600000L, 100 * 60000L, "No sample for 100 min (Doze, battery restrictions or app not running)");
+        dbx.event("exit", now - 30 * 3600000L, 0, "Batter was killed for memory"); dbx.event("exit", now - 80 * 3600000L, 0, "Sampling job stopped by your background restriction");
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Insights.Report r = Insights.get(ctx);
+        a.opened.add("Monitoring"); a.opened.add("System state"); a.opened.add("Battery health sources");
+        try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "sharecard.png"))) { ShareCard.draw(Ui.disp(ctx), ls, r.eta(ls.lvl) == null ? "" : "≈ " + Ui.dur(r.eta(ls.lvl).h) + " left", r.fit.on, r.fit.off, r.health == null ? Double.NaN : r.health.indexPct, Db.get(ctx).since(now - 7 * 86400000L, false)).compress(Bitmap.CompressFormat.PNG, 100, o); }
         for (int t : new int[]{0, 1, 3, 4}) {
             a.select(t, false); dropLoading(a.getWindow().getDecorView());
             switch (t) { case 0: a.fillNow(r); break; case 1: a.fillHistory(r, Db.get(ctx).since(now - 72 * 3600000L, false), 72); break; case 3: a.fillInsights(r); break; case 4: a.fillDevice(r); break; default: break; }

@@ -12,7 +12,7 @@ const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 export const ease = (f: number, a: number, b: number, e = theme.ease.out) => interpolate(f, [a, b], [0, 1], {...clamp, easing: e});
 
 /* ---------- world: ground, grade, grain, vignette ---------- */
-const SEC: [number, number[]][] = [[0, [59, 229, 159]], [22.5, [60, 140, 255]], [33.5, [150, 110, 255]], [46, [30, 200, 210]], [59, [245, 165, 36]], [76, [59, 229, 159]]];
+const SEC: [number, number[]][] = [[0, [201, 242, 58]], [22.5, [255, 164, 58]], [33.5, [201, 242, 58]], [46, [255, 120, 70]], [59, [255, 164, 58]], [76, [201, 242, 58]]];
 const secColor = (t: number) => { let c = SEC[0][1]; for (let i = 1; i < SEC.length; i++) { const k = Math.min(1, Math.max(0, (t - SEC[i][0]) / 1.2)); c = c.map((v, j) => v + (SEC[i][1][j] - v) * k); } return c.map(Math.round); };
 export const Ground: React.FC = () => {
   const f = useCurrentFrame(); const col = secColor(f / FPS);
@@ -20,7 +20,7 @@ export const Ground: React.FC = () => {
   return (
     <AbsoluteFill style={{background: theme.c.bg}}>
       <div style={{position: 'absolute', width: 1500, height: 1500, borderRadius: '50%', top: -700, left: -250 + d1, background: `radial-gradient(circle, rgba(${col[0]},${col[1]},${col[2]},0.20), transparent 62%)`}} />
-      <div style={{position: 'absolute', width: 1300, height: 1300, borderRadius: '50%', bottom: -700, right: -380 - d2, background: 'radial-gradient(circle, rgba(34,120,200,0.18), transparent 64%)'}} />
+      <div style={{position: 'absolute', width: 1300, height: 1300, borderRadius: '50%', bottom: -700, right: -380 - d2, background: 'radial-gradient(circle, rgba(255,150,60,0.10), transparent 64%)'}} />
     </AbsoluteFill>
   );
 };
@@ -41,7 +41,7 @@ export const Caption: React.FC<{ls: Line[]; t0: number; y?: number; size?: numbe
   const f = useCurrentFrame(); const t = t0 + f / FPS;
   const active = [...ls].reverse().find((l) => l.start <= t + 1e-6) ?? ls[0];
   return (
-    <div style={{position: 'absolute', left: (W - w) / 2, top: y, width: w, display: 'flex', flexWrap: 'wrap', columnGap: 18, rowGap: 4, fontFamily: theme.font, fontWeight: 650, fontSize: size, lineHeight: 1.1, letterSpacing: -1.5, color: theme.c.ink}}>
+    <div style={{position: 'absolute', left: (W - w) / 2, top: y, width: w, display: 'flex', flexWrap: 'wrap', columnGap: 18, rowGap: 4, fontFamily: theme.display, fontWeight: 600, fontSize: size * 1.12, lineHeight: 1.1, letterSpacing: -1.5, color: theme.c.ink}}>
       {words(active).map((wd, i) => {
         const p = spring({frame: f - (wd.t - 0.08 - t0) * FPS, fps: FPS, config: theme.spring.snappy});
         const hot = emph.includes(wd.w.toLowerCase().replace(/[^a-z-]/g, ''));
@@ -53,7 +53,7 @@ export const Caption: React.FC<{ls: Line[]; t0: number; y?: number; size?: numbe
 
 /* ---------- the real UI, magnified: a camera on a window of the rendered app screen ---------- */
 type Enter = 'rise' | 'crash' | 'cont' | 'left' | 'right';
-const TABH: Record<number, number> = {0: 4917, 1: 6887, 3: 6990, 4: 3910};
+const TABH: Record<number, number> = {0: 5534, 1: 6870, 3: 7000, 4: 7000};
 export const TabShot: React.FC<{tab: number; y0: number; y1: number; focus: [number, number]; z: [number, number]; enter: Enter; hold?: boolean; dim?: boolean; bg: number; cy?: number}> = ({tab, y0, y1, focus, z, enter, hold, dim = true, bg, cy = 1010}) => {
   const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig();
   const ch = y1 - y0; const Wh = ch > 1000 ? ch + 60 : Math.min(1380, Math.max(ch + 700, 1100));
@@ -81,10 +81,10 @@ export const TabShot: React.FC<{tab: number; y0: number; y1: number; focus: [num
     <>
       <div style={{position: 'absolute', inset: 0, opacity: 0.16, transform: `scale(1.9) translateY(${-f * 0.35}px)`, backgroundImage: `url(${staticFile(`cards/bg${bg}.png`)})`, backgroundSize: '100% auto', backgroundRepeat: 'no-repeat', filter: 'saturate(0.7)'}} />
       <div style={{position: 'absolute', left: (W - wpx) / 2, top: cy - hpx / 2, width: wpx, height: hpx, perspective: 2600, opacity: op * (1 - ex), transform: `translate(${tx}px, ${ty - ex * 110}px) scale(${sc * (1 - ex * 0.04)}) rotateY(${ry}deg)`}}>
-        <div style={{position: 'relative', width: '100%', height: '100%', transformOrigin: `${focus[0] * 100}% ${fy * 100}%`, transform: `scale(${zoom})`, borderRadius: 40, overflow: 'hidden', boxShadow: '0 50px 110px -30px rgba(0,0,0,0.8), 0 0 0 1.5px rgba(255,255,255,0.07)'}}>
+        <div style={{position: 'relative', width: '100%', height: '100%', transformOrigin: `${focus[0] * 100}% ${fy * 100}%`, transform: `scale(${zoom})`, borderRadius: 14, overflow: 'hidden', boxShadow: '0 50px 110px -30px rgba(0,0,0,0.8), 0 0 0 1.5px rgba(255,255,255,0.07)'}}>
           <Img src={src} style={{position: 'absolute', left: 0, top: -ya * s, width: wpx, display: 'block', filter: `brightness(${1 - 0.58 * lit})`}} />
-          {dim && <Img src={src} style={{position: 'absolute', left: 0, top: -ya * s, width: wpx, display: 'block', clipPath: `inset(${top}px 0 ${bot}px 0 round 30px)`}} />}
-          {dim && <div style={{position: 'absolute', left: 14 * s, right: 14 * s, top: top, bottom: bot, borderRadius: 30, boxShadow: `0 0 0 3px rgba(59,229,159,${ring})`}} />}
+          {dim && <Img src={src} style={{position: 'absolute', left: 0, top: -ya * s, width: wpx, display: 'block', clipPath: `inset(${top}px 0 ${bot}px 0 round 10px)`}} />}
+          {dim && <div style={{position: 'absolute', left: 14 * s, right: 14 * s, top: top, bottom: bot, borderRadius: 10, boxShadow: `0 0 0 3px rgba(201,242,58,${ring})`}} />}
         </div>
       </div>
     </>
@@ -96,7 +96,7 @@ export const Chip: React.FC<{text: string; at: number; t0: number; y?: number}> 
   const f = useCurrentFrame(); const p = spring({frame: f - (at - t0) * FPS, fps: FPS, config: theme.spring.snappy});
   return (
     <div style={{position: 'absolute', left: 0, width: W, top: y, display: 'flex', justifyContent: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 40}px) scale(${0.9 + 0.1 * p})`}}>
-      <div style={{maxWidth: 960, textAlign: 'center', padding: '22px 42px', borderRadius: 999, background: 'rgba(6,22,16,0.92)', boxShadow: `0 0 0 2.5px ${theme.c.green}, 0 24px 60px rgba(0,0,0,0.6)`, fontFamily: theme.font, fontWeight: 700, fontSize: 50, lineHeight: 1.15, letterSpacing: -0.8, color: theme.c.ink}}>{text}</div>
+      <div style={{maxWidth: 960, textAlign: 'center', padding: '22px 42px', borderRadius: 10, background: 'rgba(16,14,12,0.94)', boxShadow: `0 0 0 2.5px ${theme.c.green}, 0 24px 60px rgba(0,0,0,0.6)`, fontFamily: theme.display, fontWeight: 600, fontSize: 62, lineHeight: 1.1, letterSpacing: 0, color: theme.c.ink}}>{text}</div>
     </div>
   );
 };
@@ -176,9 +176,20 @@ export const Wordmark: React.FC<{ls: Line[]; t0: number}> = ({ls, t0}) => {
   const sub = ease(f, 14, 28);
   return (
     <AbsoluteFill style={{alignItems: 'center', justifyContent: 'center', opacity: 1 - 0.7 * out}}>
-      <div style={{transform: `scale(${drift * (1 + (1 - e) * 2.4)})`, opacity: Math.min(1, e * 4), fontFamily: theme.font, fontWeight: 800, fontSize: 285, letterSpacing: -12, color: theme.c.green, textShadow: `0 0 90px rgba(59,229,159,0.35)`, lineHeight: 1}}>Batter</div>
+      <div style={{transform: `scale(${drift * (1 + (1 - e) * 2.4)})`, opacity: Math.min(1, e * 4), fontFamily: theme.display, fontWeight: 600, fontSize: 380, letterSpacing: -4, color: theme.c.green, textShadow: `0 0 90px rgba(201,242,58,0.35)`, lineHeight: 1}}>Batter</div>
       <div style={{marginTop: 40, fontFamily: theme.font, fontWeight: 600, fontSize: 58, color: theme.c.ink, opacity: sub, transform: `translateY(${(1 - sub) * 18}px)`}}>A prototype. Private by design.</div>
       <div style={{marginTop: 22, fontFamily: theme.font, fontWeight: 500, fontSize: 38, color: theme.c.dim, opacity: sub * 0.9}}>Screens in this film use demo data.</div>
     </AbsoluteFill>
+  );
+};
+
+/* ---------- a generated image (the share card), framed like the app windows ---------- */
+export const Pic: React.FC<{src: string; enter: Enter}> = ({src, enter}) => {
+  const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig(); const e = ease(f, 0, 10); const ex = ease(f, D - 8, D, theme.ease.in);
+  const k = enter === 'left' ? -1 : 1; const wpx = 900, hpx = 1125;
+  return (
+    <div style={{position: 'absolute', left: (W - wpx) / 2, top: 560, width: wpx, height: hpx, opacity: Math.min(1, e * 3) * (1 - ex), transform: `translate(${k * (1 - e) * 280 + k * ex * 120}px, 0) rotate(${(1 - e) * k * 3}deg) scale(${1 + 0.05 * ease(f, 0, D, theme.ease.inOut)})`, borderRadius: 14, overflow: 'hidden', boxShadow: '0 50px 110px -30px rgba(0,0,0,0.9), 0 0 0 2px rgba(201,242,58,0.5)'}}>
+      <Img src={staticFile(src)} style={{width: '100%', height: '100%', display: 'block'}} />
+    </div>
   );
 };

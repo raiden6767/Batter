@@ -1,6 +1,6 @@
 {
  "fps": 30,
- "total": 84.0,
+ "total": 84.5,
  "lines": [
   {
    "id": "L0",
@@ -130,72 +130,72 @@
   },
   {
    "id": "M3",
-   "text": "Light days and heavy days.",
+   "text": "Tracking health, and why it stopped.",
    "start": 53.0,
    "vo": 53.12,
-   "dur": 1.536
+   "dur": 1.749
   },
   {
    "id": "M4",
-   "text": "Capacity estimate.",
-   "start": 55.0,
-   "vo": 55.12,
-   "dur": 1.195
+   "text": "A weekly card to share.",
+   "start": 55.5,
+   "vo": 55.62,
+   "dur": 1.344
   },
   {
    "id": "M5",
-   "text": "Wake locks, if you allow them.",
-   "start": 57.0,
-   "vo": 57.12,
-   "dur": 1.643
+   "text": "System state and health sources.",
+   "start": 57.5,
+   "vo": 57.62,
+   "dur": 1.813
   },
   {
    "id": "C0",
    "text": "How does it compare?",
-   "start": 60.0,
-   "vo": 60.12,
+   "start": 60.5,
+   "vo": 60.62,
    "dur": 1.109
   },
   {
    "id": "C1",
    "text": "Built-in screens are exact per app.",
-   "start": 62.0,
-   "vo": 62.12,
+   "start": 62.5,
+   "vo": 62.62,
    "dur": 1.899
   },
   {
    "id": "C2",
    "text": "AccuBattery and Battery Guru estimate, with ads or paid tiers.",
-   "start": 64.5,
-   "vo": 64.62,
+   "start": 65.0,
+   "vo": 65.12,
    "dur": 3.989
   },
   {
    "id": "C3",
    "text": "Batter adds scored forecasts, experiments, and explanations.",
-   "start": 69.0,
-   "vo": 69.12,
+   "start": 69.5,
+   "vo": 69.62,
    "dur": 3.563
   },
   {
    "id": "C4",
    "text": "It cannot cap charging or stop apps. It only tells you.",
-   "start": 73.5,
-   "vo": 73.62,
+   "start": 74.0,
+   "vo": 74.12,
    "dur": 3.307
   },
   {
    "id": "E0",
    "text": "Everything stays on your phone.",
-   "start": 78.0,
-   "vo": 78.12,
+   "start": 78.5,
+   "vo": 78.62,
    "dur": 1.579
   },
   {
    "id": "E1",
    "text": "Batter. A prototype, private by design.",
-   "start": 80.5,
-   "vo": 80.62,
+   "start": 81.0,
+   "vo": 81.12,
    "dur": 2.496
   }
  ]
