@@ -16,9 +16,11 @@ final class Insights {
     /** One discharge interval between two non-diagnostic samples; drop in percentage points of full charge. */
     static final class Iv { long s0, end; double dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN, mob = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
     static final class Run { long s0, end; double dtH, drop, rate; }
+    /** Last night's screen-off stretch against the user's usual nights. */
+    static final class Night { long s0, end; double hours, drop, rate, usual = Double.NaN; int n; }
     static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
     /** Rolling-origin evaluation. mae[0..3] = flat rate / on-off split / + hour profile / + weekday profile. q = conformal 80% relative-error bound; cover = coverage of that bound on the held-out newest 30%. */
-    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN; int nTest, nT; }
+    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN, learnB, errEarly = Double.NaN, errLate = Double.NaN, alpha = 0.2; int nTest, nT; List<double[]> log = new ArrayList<>(); }
     static final class Net { boolean ok; String why; double offExtra, offLo, offHi, onExtra, onLo, onHi, mobileShare; }
     static final class Charger { int src, n; double refW, recentW, dropPct; boolean flag; }
     static final class Bright { boolean ok; String why; double slope, lo, hi, med, sd, hoursOn, savePerH; }
@@ -59,13 +61,13 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); Night night; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
             if (Double.isNaN(fit.on) || Double.isNaN(fit.off)) return null;
             Calendar c = Calendar.getInstance(); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
-            Eta e = new Eta(); e.h = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1);
+            Eta e = new Eta(); e.h = Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1); if (back != null && back.nT >= 10) e.h *= 1 + back.learnB;
             if (hours < learnNeed) { e.basis = "typical"; e.conf = "low"; e.lo = Math.min(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1.4)); e.hi = Math.max(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 0.7)); return e; }
             e.basis = "bootstrap"; boolean conf = back != null && !Double.isNaN(back.qHi) && back.nT >= 10;
             if (conf) { // split-conformal band on hours-to-empty, calibrated on this phone's own past time-to-drain forecasts (signed, so skew is kept)
@@ -224,13 +226,30 @@ final class Insights {
             int from = Math.max(0, r.runs.size() - 60); double[] lg = new double[r.runs.size() - from]; for (int i = from; i < r.runs.size(); i++) lg[i - from] = Math.log(Math.max(0.02, r.runs.get(i).rate));
             r.cp = Analytics.bocpd(lg, 0.01, 8, 80);
             if (r.cp.pRecent >= 0.8 && r.cp.start >= 3 && lg.length - r.cp.start >= 2) {
+                int k0 = from + r.cp.start; r.cpFrom = r.runs.get(k0 - 1).s0; r.cpTo = r.runs.get(k0).end;
                 double[] be = Arrays.copyOfRange(lg, 0, r.cp.start), af = Arrays.copyOfRange(lg, r.cp.start, lg.length);
                 r.cpBefore = Math.exp(Analytics.median(be)); r.cpAfter = Math.exp(Analytics.median(af)); r.cpRuns = af.length;
             }
         }
+        r.night = night(r.runs, now);
         r.back = backtest(r.ivs, 3); if (r.back != null) timeCalib(r.ivs, r.back);
         r.apps = appRates(r.ivs, now, r.fit.on);
         return r;
+    }
+
+    /** The latest long screen-off run that overlaps 23:00-07:00 and ended within 20 h, against the median rate of the earlier nights. */
+    static Night night(List<Run> runs, long now) {
+        List<Run> ns = new ArrayList<>();
+        for (Run x : runs) {
+            if (x.dtH < 4) continue;
+            Calendar c = Calendar.getInstance(); c.setTimeInMillis((x.s0 + x.end) / 2); int h = c.get(Calendar.HOUR_OF_DAY);
+            if (h >= 23 || h < 7) ns.add(x);
+        }
+        if (ns.isEmpty()) return null;
+        Run l = ns.get(ns.size() - 1); if (now - l.end > 20 * H) return null;
+        Night n = new Night(); n.s0 = l.s0; n.end = l.end; n.hours = l.dtH; n.drop = l.drop; n.rate = l.rate; n.n = ns.size() - 1;
+        if (n.n >= 3) { double[] a = new double[n.n]; for (int i = 0; i < n.n; i++) a[i] = ns.get(i).rate; n.usual = Analytics.median(a); }
+        return n;
     }
 
     static final double HALF_LIFE_DAYS = 10;
@@ -325,7 +344,7 @@ final class Insights {
      * origins are held out to measure real (out-of-sample) coverage.
      */
     static void timeCalib(List<Iv> ivs, Backtest out) {
-        final double D = 15; List<Double> errs = new ArrayList<>(); long lastOrigin = 0;
+        final double D = 15; List<Double> errs = new ArrayList<>(); long lastOrigin = 0; double b = 0;
         for (int i = 0; i < ivs.size(); i++) {
             Iv o = ivs.get(i); if (o.s0 < lastOrigin + 3 * 3600000L) continue;
             double cum = 0, hrs = 0, act = Double.NaN; int j = i;
@@ -336,14 +355,26 @@ final class Insights {
             Model mm = modelAt(ivs, o.s0); if (mm.hours < 12) continue; Analytics.Fit f = mm.fit; if (Double.isNaN(f.on) || Double.isNaN(f.off)) continue;
             Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0); double tOn = mm.fb * mm.hours, tT = mm.hours; double[][] pr = {mm.fw[0], mm.fw[1], mm.f24};
             double pred = Analytics.runtime(D, f.on, f.off, new double[][]{pr[0], pr[1]}, tOn / tT, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
-            errs.add((act - pred) / pred); lastOrigin = o.s0;
+            // Online learning from each outcome: pred is corrected by a running bias (Robbins-Monro step), then the miss feeds back into the next forecast.
+            double pc = pred * (1 + b), er = (act - pc) / pc; errs.add(er); lastOrigin = o.s0;
+            out.log.add(new double[]{o.s0, pc, act, 0});
+            b = Math.max(-0.4, Math.min(0.6, b + 0.2 * er));
         }
-        int n = errs.size(); out.nT = n; if (n < 10) return;
+        int n = errs.size(); out.nT = n; out.learnB = b; if (n < 10) return;
+        // Adaptive conformal (Gibbs & Candes): the band's miss rate target is 0.2; after every forecast the working level alpha moves up when the band was too wide and down when it missed.
         double[] e = arr(errs), neg = new double[n]; for (int k = 0; k < n; k++) neg[k] = -e[k];
-        out.qHi = Analytics.conformal(e, 0.1); out.qLo = -Analytics.conformal(neg, 0.1);
-        int cal = (int) Math.floor(n * 0.7); out.nTest = n - cal;
-        double cH = Analytics.conformal(Arrays.copyOf(e, cal), 0.1), cL = -Analytics.conformal(Arrays.copyOf(neg, cal), 0.1);
-        if (!Double.isNaN(cH) && !Double.isNaN(cL) && out.nTest >= 3) { int ok = 0; for (int k = cal; k < n; k++) if (e[k] <= cH && e[k] >= cL) ok++; out.cover = ok / (double) out.nTest; }
+        double al = 0.2; int hit = 0, tested = 0;
+        for (int k = 10; k < n; k++) {
+            double t = Math.max(0.01, Math.min(0.45, al / 2)), hi = Analytics.conformal(Arrays.copyOf(e, k), t), lo = -Analytics.conformal(Arrays.copyOf(neg, k), t);
+            if (Double.isNaN(hi) || Double.isNaN(lo)) continue;
+            boolean in = e[k] <= hi && e[k] >= lo; tested++; if (in) hit++; out.log.get(k)[3] = in ? 1 : 0;
+            al = Math.max(0.02, Math.min(0.6, al + 0.05 * (0.2 - (in ? 0 : 1))));
+        }
+        out.alpha = al; double t = Math.max(0.01, Math.min(0.45, al / 2));
+        out.qHi = Analytics.conformal(e, t); out.qLo = -Analytics.conformal(neg, t);
+        out.nTest = tested; if (tested >= 3) out.cover = hit / (double) tested;
+        int h = n / 2; double a = 0, c2 = 0; for (int k = 0; k < h; k++) a += Math.abs(e[k]) / h; for (int k = h; k < n; k++) c2 += Math.abs(e[k]) / (n - h);
+        out.errEarly = a; out.errLate = c2;
     }
 
     /** Does mobile data cost extra? drain = (off + offM*mob)*h_off + (on + onM*mob)*h_on, non-negative, day-block bootstrap; reported only when mobile and non-mobile time are both well represented and the range clears zero. */
@@ -462,6 +493,7 @@ final class Insights {
         for (Db.S x : all) if (x.mode != Collector.DIAG) ss.add(x);
         Report r = analyze(now, ss, u, P.l(ctx, "osEpoch", 0), Math.max(255, P.l(ctx, "brMax", 255)));
         Trial.maybeFinish(ctx, r.ivs, r.fit);
+        if (r.cp != null && r.cpRuns > 0 && r.cpTo > 0) r.cpCause = Usage.changedBetween(ctx, r.cpFrom - 12 * H, r.cpTo);
         r.res = resistance(all, u); r.therm = thermal(all, u);
         if (r.audit == null) r.audit = new Audit(); currentCheck(all, u, r.audit);
         double rO = r.res.n >= 5 ? r.res.mOhm / 1000 : 0.1; r.ocv = ocv(all, u, rO);

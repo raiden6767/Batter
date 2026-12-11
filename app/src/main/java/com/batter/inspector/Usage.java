@@ -120,6 +120,48 @@ final class Usage {
             }
             l.sort((a, b) -> Long.compare((Long) b[1] + (Long) b[2], (Long) a[1] + (Long) a[2]));
             for (int i = 0; i < l.size() && i < max; i++) out.add(l.get(i));
+            Map<String, Long> net = bgBytes(c);
+            for (int i = 0; i < out.size(); i++) { Object[] o = out.get(i); Long v = net.remove((String) o[0]); out.set(i, new Object[]{o[0], o[1], o[2], v == null ? 0L : v}); }
+            List<Map.Entry<String, Long>> extra = new ArrayList<>(net.entrySet()); extra.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+            for (int i = 0; i < extra.size() && i < 5; i++) if (extra.get(i).getValue() >= 20_000_000) out.add(new Object[]{extra.get(i).getKey(), 0L, 0L, extra.get(i).getValue()});
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /** Apps (visible to Batter) installed or updated in [from, to], newest first: candidates for a drain change in that window. Correlation only. */
+    static List<String> changedBetween(Context c, long from, long to) {
+        List<String> out = new ArrayList<>();
+        try {
+            PackageManager pm = c.getPackageManager(); List<long[]> t = new ArrayList<>(); List<String> n = new ArrayList<>();
+            for (android.content.pm.PackageInfo i : pm.getInstalledPackages(0)) {
+                if (i.lastUpdateTime < from || i.lastUpdateTime > to || ignored(c, i.packageName)) continue;
+                t.add(new long[]{i.lastUpdateTime, i.firstInstallTime == i.lastUpdateTime ? 1 : 0}); n.add(label(c, i.packageName));
+            }
+            Integer[] ix = new Integer[n.size()]; for (int i = 0; i < ix.length; i++) ix[i] = i;
+            java.util.Arrays.sort(ix, (a, b) -> Long.compare(t.get(b)[0], t.get(a)[0]));
+            java.text.DateFormat f = new java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault());
+            for (int i = 0; i < ix.length && i < 4; i++) out.add(n.get(ix[i]) + (t.get(ix[i])[1] == 1 ? " installed " : " updated ") + f.format(new java.util.Date(t.get(ix[i])[0])));
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /** Bytes each package moved over Wi-Fi and mobile data while NOT in front, last 24 h. Needs only usage access. Empty if the platform refuses. */
+    static Map<String, Long> bgBytes(Context c) {
+        Map<String, Long> out = new HashMap<>(); Map<Integer, Long> byUid = new HashMap<>();
+        try {
+            android.app.usage.NetworkStatsManager m = c.getSystemService(android.app.usage.NetworkStatsManager.class);
+            long now = System.currentTimeMillis();
+            for (int type : new int[]{android.net.ConnectivityManager.TYPE_WIFI, android.net.ConnectivityManager.TYPE_MOBILE}) {
+                try (android.app.usage.NetworkStats ns = m.querySummary(type, null, now - 86400000L, now)) {
+                    android.app.usage.NetworkStats.Bucket b = new android.app.usage.NetworkStats.Bucket();
+                    while (ns.hasNextBucket()) { ns.getNextBucket(b); if (b.getState() == android.app.usage.NetworkStats.Bucket.STATE_FOREGROUND) continue; byUid.merge(b.getUid(), b.getRxBytes() + b.getTxBytes(), Long::sum); }
+                } catch (Exception ignored) { }
+            }
+            PackageManager pm = c.getPackageManager();
+            for (Map.Entry<Integer, Long> x : byUid.entrySet()) {
+                String[] ps = pm.getPackagesForUid(x.getKey()); if (ps == null || ps.length == 0 || x.getValue() < 1_000_000) continue;
+                if (!ignored(c, ps[0])) out.merge(ps[0], x.getValue(), Long::sum);
+            }
         } catch (Exception ignored) { }
         return out;
     }
