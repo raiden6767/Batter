@@ -199,4 +199,16 @@ public class ExtrasTest {
         // legacy 3-field state still loads
         assertEquals(5.0, Extras.loadBase("a.b=5.0:1.0:2.0").get("a.b")[0], 0);
     }
+    @Test public void deepSleepStressAndWakelocks() {
+        String ds = ""; long w = 1_700_000_000_000L;
+        ds = Extras.dsAdd(ds, w, 3600000L, 100000L, true); ds = Extras.dsAdd(ds, w + 1000, 3600000L, 500000L, false); ds = Extras.dsAdd(ds, w + 2000, 3600000L, 100000L, true);
+        double[] st = Extras.dsStats(ds, w + 5000, 7); assertEquals(3.0, st[0], 1e-9); assertEquals(1 - 700000.0 / 10800000, st[1], 1e-9); assertEquals(2.0, st[2], 1e-9); assertEquals(1 - 200000.0 / 7200000, st[3], 1e-9);
+        assertNull(Extras.dsStats("", w, 7)); assertNull(Extras.dsStats(ds, w + 30L * 86400000L, 7));
+        Db.Sess s = new Db.Sess(); s.l0 = 5; s.l1 = 100; s.tmax = 430; s.hi = 2 * 3600000L; Object[] r = Extras.stress(s); assertTrue((Double) r[0] > 3); assertTrue(((String) r[1]).startsWith("stressful"));
+        Db.Sess g = new Db.Sess(); g.l0 = 30; g.l1 = 80; g.tmax = 330; assertTrue(((String) Extras.stress(g)[1]).startsWith("gentle"));
+        String dump = "Wake Locks: size=2\n  PARTIAL_WAKE_LOCK              'GCoreFlp' ACQ=-5m (uid=10123 pid=1234 ws=WorkSource{10123})\n  PARTIAL_WAKE_LOCK              'AudioIn' ACQ=-1s (uid=1041 pid=9)\nother line";
+        List<String[]> wl = Extras.parseWakelocks(dump); assertEquals(2, wl.size()); assertEquals("GCoreFlp", wl.get(0)[0]); assertEquals("10123", wl.get(0)[1]);
+        String cur = ""; for (int i = 0; i < 12; i++) cur = Extras.wlMerge(cur, i % 3 == 0 ? Arrays.asList("a.b|x", "a.b|x", "c.d|y") : Arrays.asList("c.d|y"));
+        List<Object[]> top = Extras.wlTop(cur, 5); assertEquals("c.d|y", top.get(0)[0]); assertEquals(1.0, (Double) top.get(0)[1], 1e-9); assertEquals(4 / 12.0, (Double) top.get(1)[1], 1e-9); assertTrue(Extras.wlTop("5;a|b=3", 5).isEmpty());
+    }
 }

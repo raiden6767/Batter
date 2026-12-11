@@ -546,4 +546,76 @@ final class Extras {
         boolean rel = P.b(c, "reliable", false), res = android.os.Build.VERSION.SDK_INT >= 28 && c.getSystemService(android.app.ActivityManager.class).isBackgroundRestricted();
         note(c, 9, String.format(Locale.US, "Batter missed %.0f h of data today", missed), res ? "Background activity is restricted for Batter. Allow it in the phone's battery settings (Device tab → Monitoring)." : rel ? "Reliable mode is on, so the phone's own battery manager is probably stopping Batter. See the Device tab → Monitoring for your phone's setting." : "Turn on Reliable mode in the Device tab: it keeps a small notification and misses far less.");
     }
+
+    // ------------------------------------------------------------------ deep sleep (uptime vs elapsed time)
+    /** Folds the time since the last sample into today's bucket: elapsed vs awake (uptime) time, and the same restricted to stretches with the screen off. Unplugged, same boot only. */
+    static void deepSleep(Context c, Db.S s) {
+        long up = android.os.SystemClock.uptimeMillis(); String[] l = P.s(c, "dsLast").split(","); P.put(c, "dsLast", s.boot + "," + s.el + "," + up + "," + s.scr + "," + s.plug);
+        try {
+            if (l.length != 5 || Long.parseLong(l[0]) != s.boot || s.plug != 0 || Integer.parseInt(l[4]) != 0) return;
+            long dEl = s.el - Long.parseLong(l[1]), dUp = up - Long.parseLong(l[2]); if (dEl <= 0 || dEl > 12 * H || dUp < 0) return;
+            P.put(c, "ds", dsAdd(P.s(c, "ds"), s.wall, dEl, Math.min(dUp, dEl), Integer.parseInt(l[3]) == 0 && s.scr == 0));
+        } catch (RuntimeException ignored) { }
+    }
+    /** Rows "day:elapsed:awake:offElapsed:offAwake" (ms), newest 45 days. */
+    static String dsAdd(String ds, long wall, long el, long up, boolean off) {
+        TreeMap<Long, long[]> m = new TreeMap<>();
+        for (String r : ds.split(";")) { String[] f = r.split(":"); if (f.length == 5) try { m.put(Long.parseLong(f[0]), new long[]{Long.parseLong(f[1]), Long.parseLong(f[2]), Long.parseLong(f[3]), Long.parseLong(f[4])}); } catch (NumberFormatException ignored) { } }
+        long day = (wall + TimeZone.getDefault().getOffset(wall)) / DAY; long[] a = m.get(day); if (a == null) { a = new long[4]; m.put(day, a); }
+        a[0] += el; a[1] += up; if (off) { a[2] += el; a[3] += up; }
+        while (m.size() > 45) m.remove(m.firstKey());
+        StringBuilder b = new StringBuilder(); for (Map.Entry<Long, long[]> e : m.entrySet()) b.append(e.getKey()).append(':').append(e.getValue()[0]).append(':').append(e.getValue()[1]).append(':').append(e.getValue()[2]).append(':').append(e.getValue()[3]).append(';');
+        return b.toString();
+    }
+    /** {hours observed, deep-sleep share, screen-off hours, screen-off deep-sleep share} over the last `days` days, null with under 2 h. */
+    static double[] dsStats(String ds, long wallNow, int days) {
+        long today = (wallNow + TimeZone.getDefault().getOffset(wallNow)) / DAY; double[] t = new double[4];
+        for (String r : ds.split(";")) { String[] f = r.split(":"); if (f.length != 5) continue; try { long d = Long.parseLong(f[0]); if (d <= today - days) continue; for (int i = 0; i < 4; i++) t[i] += Long.parseLong(f[i + 1]); } catch (NumberFormatException ignored) { } }
+        if (t[0] < 2 * H) return null; return new double[]{t[0] / H, 1 - t[1] / t[0], t[2] / H, t[2] > 0 ? 1 - t[3] / t[2] : Double.NaN};
+    }
+
+    // ------------------------------------------------------------------ per-charge stress
+    /** {points, text}: heat, time held at 100% and starting from under 10% each add points; under 1 gentle, under 3 moderate, else stressful. A heuristic, not a measurement of wear. */
+    static Object[] stress(Db.Sess s) {
+        double pts = 0; List<String> why = new ArrayList<>(); double t = s.tmax == Db.NA ? Double.NaN : s.tmax / 10.0, hi = s.hi / (double) H;
+        if (!Double.isNaN(t) && t >= 38) { pts += Math.min(3, (t - 38) / 2); why.add(String.format(Locale.US, "%.0f °C", t)); }
+        if (hi >= 0.5) { pts += Math.min(3, hi); why.add(String.format(Locale.US, "%.1f h at 100%%", hi)); }
+        if (s.l0 < 10 && s.l1 - s.l0 >= 50) { pts += 0.5; why.add("from under 10%"); }
+        return new Object[]{pts, (pts < 1 ? "gentle" : pts < 3 ? "moderate" : "stressful") + (why.isEmpty() ? "" : " (" + String.join(", ", why) + ")")};
+    }
+
+    // ------------------------------------------------------------------ wakelocks (optional, needs a one-time adb grant of DUMP)
+    static boolean canDump(Context c) { return c.checkSelfPermission("android.permission.DUMP") == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+    /** {tag, uid} for each partial wake lock listed by `dumpsys power`. */
+    static List<String[]> parseWakelocks(String dump) {
+        List<String[]> out = new ArrayList<>(); java.util.regex.Pattern p = java.util.regex.Pattern.compile("PARTIAL_WAKE_LOCK\\s+'([^']*)'.*?\\(uid=(\\d+)");
+        for (String ln : dump.split("\n")) { java.util.regex.Matcher m = p.matcher(ln); if (m.find()) out.add(new String[]{m.group(1), m.group(2)}); }
+        return out;
+    }
+    /** Counts one more check, plus one for each key held in it (once per check). Format "checks;key=count;..." capped at 60 keys. */
+    static String wlMerge(String cur, Collection<String> keys) {
+        String[] r = cur.split(";"); long n = 0; Map<String, Long> m = new LinkedHashMap<>(); for (int i = 0; i < r.length; i++) { if (i == 0) { try { n = Long.parseLong(r[0]); } catch (NumberFormatException ignored) { } continue; } int e = r[i].lastIndexOf('='); if (e > 0) try { m.put(r[i].substring(0, e), Long.parseLong(r[i].substring(e + 1))); } catch (NumberFormatException ignored) { } }
+        for (String k : new LinkedHashSet<>(keys)) m.merge(k.replaceAll("[;=]", "_"), 1L, Long::sum);
+        List<Map.Entry<String, Long>> l = new ArrayList<>(m.entrySet()); l.sort((a, b) -> Long.compare(b.getValue(), a.getValue())); StringBuilder b = new StringBuilder().append(n + 1);
+        for (int i = 0; i < l.size() && i < 60; i++) b.append(';').append(l.get(i).getKey()).append('=').append(l.get(i).getValue()); return b.toString();
+    }
+    /** Samples the held wake locks while the screen is off and unplugged (at most every 10 min). A statistical sample of who keeps the CPU awake, not a total. */
+    static void wakelocks(Context c, Db.S s) {
+        if (s.scr != 0 || s.plug != 0 || s.wall - P.l(c, "wlT", 0) < 10 * 60000L || !canDump(c)) return; P.put(c, "wlT", s.wall);
+        try {
+            final Process p = new ProcessBuilder("dumpsys", "power").redirectErrorStream(true).start(); final StringBuilder b = new StringBuilder();
+            Thread t = new Thread(() -> { try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) { String ln; while ((ln = r.readLine()) != null && b.length() < 400000) b.append(ln).append('\n'); } catch (java.io.IOException ignored) { } });
+            t.start(); t.join(3000); if (t.isAlive()) { p.destroy(); return; }
+            String out; synchronized (b) { out = b.toString(); } if (out.contains("Permission Denial") || out.isEmpty()) return;
+            android.content.pm.PackageManager pm = c.getPackageManager(); List<String> keys = new ArrayList<>();
+            for (String[] w : parseWakelocks(out)) { int uid = Integer.parseInt(w[1]); String[] pk = pm.getPackagesForUid(uid); keys.add((pk != null && pk.length > 0 ? pk[0] : uid < 10000 ? "android" : "uid" + uid) + "|" + w[0]); }
+            P.put(c, "wlc", wlMerge(P.s(c, "wlc"), keys));
+        } catch (Exception ignored) { }
+    }
+    /** {app|tag, share of checks 0-1} for the most frequently held locks, needing 10+ checks. */
+    static List<Object[]> wlTop(String cur, int k) {
+        List<Object[]> out = new ArrayList<>(); String[] r = cur.split(";"); long n; try { n = Long.parseLong(r[0]); } catch (NumberFormatException e) { return out; } if (n < 10) return out;
+        for (int i = 1; i < r.length && out.size() < k; i++) { int e = r[i].lastIndexOf('='); if (e > 0) try { out.add(new Object[]{r[i].substring(0, e), Long.parseLong(r[i].substring(e + 1)) / (double) n}); } catch (NumberFormatException ignored) { } }
+        return out;
+    }
 }

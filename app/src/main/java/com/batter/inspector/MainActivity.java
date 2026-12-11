@@ -299,6 +299,7 @@ public class MainActivity extends Activity {
         Insights.Wear w = r.wear;
         if (w != null && w.fullHPerDay >= 2) { any = true; line(c, String.format(Locale.US, "About %.1f h a day plugged in at 97–100%%. Unplugging earlier, or using a charge limit if your phone has one, reduces wear.", w.fullHPerDay), Ui.WARN); }
         if (w != null && w.perDay > 0) { any = true; line(c, String.format(Locale.US, "Ageing stress: %.1f× the gentlest case", w.perDay), Ui.TXT); }
+        if (r.cap.n >= 2 && !Double.isNaN(r.cap.med)) small(c, String.format(Locale.US, "Method: capacity from %d charge windows (%.0f–%.0f mAh, middle 60%%), taken from the phone's charge counter between two voltage points, not from the 80%% mark.", r.cap.n, r.cap.lo, r.cap.hi));
         if (!any) line(c, "Builds up over a few weeks of charging.", Ui.DIM);
     }
     static String months(double days) { return days < 60 ? Math.round(days) + " days" : String.format(Locale.US, "%.0f months", days / 30.4); }
@@ -394,6 +395,7 @@ public class MainActivity extends Activity {
             Ui.row(this, c, sf.format(new Date(s.t0)), det, Ui.TXT);
             StringBuilder sb = new StringBuilder(); if (s.peak != Db.NA) sb.append(String.format(Locale.US, "peak %.0f mA", Math.abs(s.peak * u.sgn / u.curDiv)));
             if (s.tmax != Db.NA) sb.append(sb.length() > 0 ? " · " : "").append(String.format(Locale.US, "max %.1f °C", s.tmax / 10.0)); if (s.hi >= 600000) sb.append(" · ").append(Ui.dur(s.hi / 3.6e6)).append(" at ≥98%");
+            sb.append(sb.length() > 0 ? " · " : "").append(Extras.stress(s)[1]);
             if (sb.length() > 0) small(c, sb.toString());
         }
         List<Object[]> chs = Extras.chargers(Db.get(this).sessions(t1 - 90 * 86400000L, 1), u);
@@ -472,6 +474,11 @@ public class MainActivity extends Activity {
     }
     void moreCards(Insights.Report r) {
         Extras.Dwell d = r.dw7, m = r.dw30;
+        double[] ds = Extras.dsStats(P.s(this, "ds"), System.currentTimeMillis(), 7);
+        if (ds != null) { LinearLayout c = card("Deep sleep"); line(c, String.format(Locale.US, "Asleep %.0f%% of the last 7 days on battery (%.0f h watched).", ds[1] * 100, ds[0]), Ui.TXT);
+            if (ds[2] >= 6 && !Double.isNaN(ds[3])) line(c, String.format(Locale.US, "With the screen off: asleep %.0f%% of the time.%s", ds[3] * 100, ds[3] < 0.85 ? " Something keeps waking the phone. Check the standby and apps cards." : ""), ds[3] < 0.85 ? Ui.WARN : Ui.ACC); }
+        List<Object[]> wl = Extras.wlTop(P.s(this, "wlc"), 5);
+        if (!wl.isEmpty()) { LinearLayout c = card("Wake locks (screen off)"); for (Object[] o : wl) { String[] f = ((String) o[0]).split("\\|", 2); Ui.row(this, c, f[0].equals("android") ? "Android system" : Usage.label(this, f[0]), String.format(Locale.US, "%s · held in %.0f%% of checks", f.length > 1 ? f[1] : "", 100 * (Double) o[1]), Ui.TXT); } small(c, "Sampled every 10 minutes while the screen is off. A sample, not a total."); }
         String cmp = Extras.compare(r.days); if (cmp != null) line(card("Versus last week"), cmp, Ui.TXT);
         if (r.sig != null) { LinearLayout c = card("Signal strength"); line(c, String.format(Locale.US, "Screen-off drain: %.2f %%/h on weak signal (%.0f h) vs %.2f %%/h on good signal (%.0f h).", r.sig[0], r.sig[2], r.sig[1], r.sig[3]), Ui.TXT); small(c, "Experimental and observational. Weak signal makes the radio work harder, but other things differ between those hours too."); }
         List<Object[]> hw = Extras.heatWhy(P.s(this, "heatlog"), p -> Usage.label(this, p));
@@ -675,6 +682,11 @@ public class MainActivity extends Activity {
         final boolean qh = P.b(this, "quiet", false);
         Ui.btnIn(this, c, "Quiet hours 22:00–07:00: " + (qh ? "on" : "off"), () -> { P.put(this, "quiet", !qh); select(4, true); });
 
+        c = fold("Advanced: wake locks", Extras.canDump(this) ? "On" : "Off, optional");
+        line(c, Extras.canDump(this) ? "Batter can read the phone's held wake locks while the screen is off. Results show under Insights → Wake locks." : "Optional. Android only lets an app read wake locks after you allow it once from a computer. Run this command with the phone connected by USB debugging. Nothing else changes, and Batter still has no internet access.", Ui.TXT);
+        if (!Extras.canDump(this)) Ui.btnIn(this, c, "Copy the command", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("adb", "adb shell pm grant " + getPackageName() + " android.permission.DUMP")); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
+        small(c, "Experimental: it samples `dumpsys power`, whose format varies by phone. If nothing appears after a day, your phone doesn't allow it.");
+
         if (restricted) opened.add("Monitoring");
         c = fold("Monitoring", (r.last == null ? "No sample yet" : "Last sample " + Ui.ago(now - r.last.wall)) + (rel ? " · Reliable mode" : " · Passive") + (restricted ? " · RESTRICTED" : r.gaps48 > 0 ? " · " + r.gaps48 + " gap" + (r.gaps48 == 1 ? "" : "s") + " in 48 h" : ""));
         Ui.row(this, c, "Sampling", "adaptive · every " + P.l(this, "nd", 30) + " min now", Ui.TXT);
@@ -721,7 +733,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.23");
+        small(this.card(null), "Batter 2.24");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
