@@ -38,5 +38,8 @@ public class SampleJob extends JobService {
         });
         return true;
     }
-    @Override public boolean onStopJob(JobParameters p) { return false; }
+    @Override public boolean onStopJob(JobParameters p) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) try { Db.get(this).event("exit", System.currentTimeMillis(), 0, "Sampling job " + Sys.stopReason(p.getStopReason())); } catch (Exception ignored) { }
+        return false;
+    }
 }

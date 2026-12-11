@@ -82,7 +82,7 @@ final class Collector {
         if (mode == PASSIVE || mode == EVENT) {
             if (wall - P.l(ctx, "purge", 0) > 86400000L) { db.purge(wall); P.put(ctx, "purge", wall); }
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
-            Backup.maybe(ctx);
+            Backup.maybe(ctx); Sys.logExits(ctx);
             try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
             try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
             try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); Extras.recal(ctx, s); Extras.motion(ctx, s); Extras.logHeat(ctx, s); Extras.deepSleep(ctx, s); Extras.wakelocks(ctx, s); Extras.signal(ctx, s); if (prev != null && prev.plug != 0 && s.plug == 0) Extras.onUnplug(ctx); } catch (Exception ignored) { }
