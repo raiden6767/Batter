@@ -529,6 +529,10 @@ public class MainActivity extends Activity {
         }
         LinearLayout c = card("Battery report"); line(c, "A plain-text summary of capacity, wear and heat, for example to show a buyer.", Ui.TXT);
         Ui.btnIn(this, c, "Share report", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Insights.summary(r)), "Share battery report")));
+        Ui.btnIn(this, c, "Share weekly card (image)", () -> bg(() -> { try { return ShareCard.make(this, r); } catch (Exception e) { return null; } }, u -> {
+            if (u == null) { Toast.makeText(this, "Could not draw the card", Toast.LENGTH_SHORT).show(); return; }
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share weekly card"));
+        }));
     }
     /** Three quick targets (a few hours ahead): expected level, the chance of staying above 10%, and the screen cut needed when short. */
     void makeItCard(Insights.Report r) {
@@ -678,6 +682,7 @@ public class MainActivity extends Activity {
         Ui.btnIn(this, c, "Battery budget: " + (bh < 0 ? "off" : String.format(Locale.US, "last until %02d:00", bh)) + " · change", () -> { int i = 0; for (int k = 0; k < bo.length; k++) if (bo[k] == bh) i = k; P.put(this, "budgetH", (long) bo[(i + 1) % bo.length]); select(4, true); });
         final long rl = P.l(this, "remLvl", 0);
         Ui.btnIn(this, c, "Charge limit alert: " + (rl <= 0 ? "off" : "at " + rl + "%") + " · change", this::askLimit);
+        if (rl > 0) { final boolean ld = P.b(this, "chgLoud", false); Ui.btnIn(this, c, "Alert style: " + (ld ? "loud alarm" : "quiet notification"), () -> { P.put(this, "chgLoud", !ld); select(4, true); }); }
         Ui.btnIn(this, c, "Reliable mode: " + (rel ? "on" : "off"), () -> { P.put(this, "reliable", !rel); if (rel) MonitorService.stop(this); else MonitorService.start(this, 0); select(4, true); });
 
         c = fold("Alerts", "Choose which alerts you get");
@@ -690,9 +695,13 @@ public class MainActivity extends Activity {
         if (!Extras.canDump(this)) Ui.btnIn(this, c, "Copy the command", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("adb", "adb shell pm grant " + getPackageName() + " android.permission.DUMP")); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
         small(c, "Experimental: it samples `dumpsys power`, whose format varies by phone. If nothing appears after a day, your phone doesn't allow it.");
 
-        if (restricted) opened.add("Monitoring");
+        final List<Db.Ev> gl = new ArrayList<>(); final double cov = Db.get(this).coverage(now, 7, gl);
+        if (restricted || cov < 0.9) opened.add("Monitoring");
         c = fold("Monitoring", (r.last == null ? "No sample yet" : "Last sample " + Ui.ago(now - r.last.wall)) + (rel ? " · Reliable mode" : " · Passive") + (restricted ? " · RESTRICTED" : r.gaps48 > 0 ? " · " + r.gaps48 + " gap" + (r.gaps48 == 1 ? "" : "s") + " in 48 h" : ""));
         Ui.row(this, c, "Sampling", "adaptive · every " + P.l(this, "nd", 30) + " min now", Ui.TXT);
+        Ui.bar(this, c, "Tracked in the last 7 days", String.format(Locale.US, "%.0f%%", cov * 100), cov, cov >= 0.9 ? Ui.ACC : cov >= 0.7 ? Ui.WARN : Ui.BAD);
+        SimpleDateFormat gf = new SimpleDateFormat("EEE HH:mm", Locale.getDefault());
+        for (int i = 0; i < Math.min(4, gl.size()); i++) { Db.Ev g = gl.get(i); small(c, gf.format(new Date(g.t)) + " · " + (g.dur >= 3600000L ? String.format(Locale.US, "%.1f h", g.dur / 3.6e6) : g.dur / 60000 + " min") + " · " + g.info); }
         Ui.row(this, c, "Gaps in last 48 h", r.gaps48 == 0 ? "none" : r.gaps48 + " (" + String.format(Locale.US, "%.1f h", r.gapHours48) + ")", r.gaps48 >= 3 ? Ui.WARN : Ui.TXT);
         Ui.row(this, c, "Background restriction", restricted ? "RESTRICTED" : "not restricted", restricted ? Ui.BAD : Ui.ACC);
         final boolean ex = pm.isIgnoringBatteryOptimizations(getPackageName());
@@ -729,6 +738,9 @@ public class MainActivity extends Activity {
         line(c, "No internet permission, no account, no ads, no analytics. Samples are kept 45 days; sessions and your choices until you reset.", Ui.TXT);
         if (errs > 0) line(c, "Last internal error: " + P.s(this, "errLast"), Ui.WARN);
         Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
+        final boolean bk = P.b(this, "backup", true), bkOk = P.l(this, "bkT", 0) > 0;
+        Ui.btnIn(this, c, "Weekly backup on this phone: " + (bk ? "on" : "off"), () -> { P.put(this, "backup", !bk); select(4, true); });
+        small(c, bkOk ? "Last backup " + Ui.ago(System.currentTimeMillis() - P.l(this, "bkT", 0)) + ". Newest " + Backup.KEEP + " are kept in Batter's own folder (Android/data/" + getPackageName() + "/files/backup). Use “Restore” with one after a reinstall." : "Saves a restorable CSV every week into Batter's own folder. Nothing leaves the phone.");
         Ui.btnIn(this, c, "Share anonymised research export", this::exportResearch);
         Ui.btnIn(this, c, "Share a summary report", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Battery report").putExtra(Intent.EXTRA_TEXT, report(r)), "Share report")));
         Ui.btnIn(this, c, "Restore from a Batter CSV export…", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 77));
@@ -738,7 +750,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.29");
+        small(this.card(null), "Batter 2.30");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
@@ -812,17 +824,6 @@ public class MainActivity extends Activity {
     }
 
     void export() {
-        bg(() -> {
-            Units u = new Units(this); StringBuilder sb = new StringBuilder("time,level_pct,temp_c,voltage_v,current_ma,charge_mah,status,plugged,screen_on,mode,elapsed_ms,boot,dt_ms,on_ms,top,top_ms,brightness,cur_raw,chg_raw,net\n");
-            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
-            for (Db.S s : Db.get(this).since(System.currentTimeMillis() - 30 * 86400000L, true)) {
-                double mA = u.mA(s.cur), mAh = u.mAh(s.chg);
-                sb.append(f.format(new Date(s.wall))).append(',').append(String.format(Locale.US, "%.1f", s.lvl)).append(',').append(s.temp == Db.NA ? "" : String.format(Locale.US, "%.1f", s.temp / 10.0)).append(',')
-                  .append(s.volt == Db.NA ? "" : String.format(Locale.US, "%.3f", s.volt / 1000.0)).append(',').append(Double.isNaN(mA) ? "" : String.format(Locale.US, "%.0f", mA)).append(',').append(Double.isNaN(mAh) ? "" : String.format(Locale.US, "%.0f", mAh))
-                  .append(',').append(s.status).append(',').append(s.plug).append(',').append(s.scr).append(',').append(s.mode).append(',').append(s.el).append(',').append(s.boot).append(',').append(s.dt == Db.NA ? "" : s.dt).append(',').append(s.on == Db.NA ? "" : s.on)
-                  .append(',').append(s.top == null ? "" : s.top).append(',').append(s.topMs == Db.NA ? "" : s.topMs).append(',').append(s.br == Db.NA ? "" : s.br).append(',').append(s.cur == Db.NA ? "" : s.cur).append(',').append(s.chg == Db.NA ? "" : s.chg).append(',').append(s.net == Db.NA ? "" : s.net).append('\n');
-            }
-            return sb.toString();
-        }, csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter export").putExtra(Intent.EXTRA_TEXT, csv), "Export")));
+        bg(() -> CsvIO.full(this, 30), csv -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Batter export").putExtra(Intent.EXTRA_TEXT, csv), "Export")));
     }
 }

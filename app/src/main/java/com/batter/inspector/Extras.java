@@ -133,13 +133,21 @@ final class Extras {
     static void chargeReminder(Context c, Db.S s) {
         long lim = P.l(c, "remLvl", 0);
         if (lim <= 0 || s == null) return;
-        if (s.plug == 0) { P.put(c, "remDone", false); return; }
+        if (s.plug == 0) { P.put(c, "remDone", false); c.getSystemService(android.app.NotificationManager.class).cancel(3); return; } // unplugged: silence a still-ringing alarm
         if (s.lvl < lim || P.b(c, "remDone", false)) return;
         P.put(c, "remDone", true); if (!mayNotify(c, "chg")) return;
         android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
-        nm.createNotificationChannel(new android.app.NotificationChannel("alerts", "Drain alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT));
-        nm.notify(3, new android.app.Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("Battery at " + Math.round(s.lvl) + "%")
-                .setContentText("You set a limit of " + lim + "%. Unplugging now keeps the battery gentler.").setAutoCancel(true).build());
+        boolean loud = P.b(c, "chgLoud", false);
+        String ch = loud ? "alarm" : "alerts";
+        if (loud) {
+            android.app.NotificationChannel a = new android.app.NotificationChannel("alarm", "Charge limit alarm", android.app.NotificationManager.IMPORTANCE_HIGH);
+            a.setSound(android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI, new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            a.enableVibration(true); nm.createNotificationChannel(a);
+        } else nm.createNotificationChannel(new android.app.NotificationChannel("alerts", "Drain alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        android.app.Notification n = new android.app.Notification.Builder(c, ch).setSmallIcon(R.drawable.ic_stat).setContentTitle("Battery at " + Math.round(s.lvl) + "%")
+                .setContentText("You set a limit of " + lim + "%. Unplugging now keeps the battery gentler.").setAutoCancel(true).build();
+        if (loud) n.flags |= android.app.Notification.FLAG_INSISTENT; // repeats until dismissed or unplugged
+        nm.notify(3, n);
     }
 
     // ------------------------------------------------------------------ live notification state
