@@ -26,7 +26,7 @@ final class Insights {
     static final class Bright { boolean ok; String why; double slope, lo, hi, med, sd, hoursOn, savePerH; }
     static final class Audit { double ctrNoise = Double.NaN; int ctrN; double curRatio = Double.NaN; int curSessions; }
     static final class Ocv { double[] v = new double[51]; int[] n = new int[51]; int bins; double at(double lvl) { return v[(int) Math.max(0, Math.min(50, Math.round(lvl / 2)))]; } }
-    static final class Health { double indexPct = Double.NaN; int n; double[] rulDays; boolean vsRated; double v1, v2; }
+    static final class Health { double indexPct = Double.NaN; int n; double[] rulDays, rul80; boolean vsRated; double v1, v2; }
     static final class Ref { double eff; boolean ok; String verdict; }
     /** Does the phone's charge counter agree with an external meter? Energy into the battery (counter x mean voltage) over energy the meter saw leaving the charger = charging efficiency, which is physically 0.6-1.0. */
     static Ref refCheck(double counterMah, double avgV, double meterWh) {
@@ -61,7 +61,7 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); Night night; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
@@ -487,6 +487,35 @@ final class Insights {
         }
     }
 
+    /** The last finished report without ever computing one (safe on the main thread). */
+    static synchronized Report cached() { return cache; }
+
+    /** "4.2 %/h · 15 h left": recent measured drain (last 3 h of discharge) and the time that rate would last. Null when charging or not enough data. */
+    static String liveLine(Report r, Db.S last) {
+        if (r == null || last == null || last.plug != 0) return null;
+        double drop = 0, h = 0; for (Iv v : r.ivs) if (v.end >= last.wall - 3 * H && v.end <= last.wall + 60000) { drop += v.rawDrop; h += v.dtH; }
+        double rate = h >= 0.5 ? drop / h : Double.NaN; if (Double.isNaN(rate) || rate < 0.05) rate = Double.NaN;
+        if (Double.isNaN(rate)) return null;
+        return String.format(Locale.US, "%.1f %%/h · %s left", rate, Ui.dur(last.lvl / rate));
+    }
+
+    /** Plain-text battery report to share (e.g. when selling the phone). */
+    static String summary(Report r) {
+        StringBuilder b = new StringBuilder("Battery report (Batter)\n");
+        b.append(String.format(Locale.US, "Phone: %s %s\nDate: %tF\n", android.os.Build.MANUFACTURER, android.os.Build.MODEL, new Date(r.now)));
+        if (r.health != null && !Double.isNaN(r.health.indexPct)) b.append(String.format(Locale.US, "Capacity index: %.0f%% of when Batter started measuring\n", r.health.indexPct));
+        if (!Double.isNaN(r.rated)) b.append(String.format(Locale.US, "Rated capacity: %.0f mAh\n", r.rated));
+        if (r.cap != null && !Double.isNaN(r.cap.med)) b.append(String.format(Locale.US, "Measured capacity: about %.0f mAh\n", r.cap.med));
+        if (r.trend != null) b.append(String.format(Locale.US, "Capacity trend: %+.1f%% per 30 days\n", r.trend.pctPer30d));
+        if (r.health != null && r.health.rul80 != null) b.append(String.format(Locale.US, "Projected to reach 80%% around %tF\n", new Date(r.now + (long) (r.health.rul80[0] * DAY))));
+        b.append(String.format(Locale.US, "Charge cycles, last 30 days: %.1f\n", r.cycles));
+        if (r.res != null && r.res.n >= 5) b.append(String.format(Locale.US, "Internal resistance: about %.0f mOhm\n", r.res.mOhm));
+        if (r.dw30 != null && r.dw30.hours >= 12) b.append(String.format(Locale.US, "Time above 40 C, last 30 days: %.1f h\nTime above 90%%: %.0f%% of the time\n", r.dw30.hHot, 100 * r.dw30.hHigh / r.dw30.hours));
+        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) b.append(String.format(Locale.US, "Battery care score (last 7 days): %.0f/100\n", r.dw7.score()));
+        b.append("Measured on the phone from its own battery sensors. Estimates, not a lab test.");
+        return b.toString();
+    }
+
     static Report build(Context ctx) {
         long now = System.currentTimeMillis(); Db db = Db.get(ctx); Units u = new Units(ctx);
         List<Db.S> all = db.since(now - 30 * DAY, true), ss = new ArrayList<>();
@@ -494,6 +523,8 @@ final class Insights {
         Report r = analyze(now, ss, u, P.l(ctx, "osEpoch", 0), Math.max(255, P.l(ctx, "brMax", 255)));
         Trial.maybeFinish(ctx, r.ivs, r.fit);
         if (r.cp != null && r.cpRuns > 0 && r.cpTo > 0) r.cpCause = Usage.changedBetween(ctx, r.cpFrom - 12 * H, r.cpTo);
+        r.dw7 = Extras.dwell(all, u, now - 7 * DAY); r.dw30 = Extras.dwell(all, u, now - 30 * DAY);
+        r.days = Extras.days(r.ivs); r.types = Extras.dayTypes(r.days); r.nat = Extras.natural(r.ivs, P.s(ctx, "setlog"));
         r.res = resistance(all, u); r.therm = thermal(all, u);
         if (r.audit == null) r.audit = new Audit(); currentCheck(all, u, r.audit);
         double rO = r.res.n >= 5 ? r.res.mOhm / 1000 : 0.1; r.ocv = ocv(all, u, rO);
@@ -504,6 +535,7 @@ final class Insights {
             double ref = Analytics.median(q0); r.health.indexPct = Analytics.median(q1) / ref * 100;
             double[] dd = new double[wc.size()], hh = new double[wc.size()]; for (int k = 0; k < dd.length; k++) { dd[k] = wc.get(k)[0] / DAY; hh[k] = wc.get(k)[1] / ref * 100; }
             if (r.health.indexPct > 91) r.health.rulDays = Analytics.fadeOutlook(dd, hh, 90, 5);
+            if (r.health.indexPct > 82) r.health.rul80 = Analytics.fadeOutlook(dd, hh, 80, 5);
         }
         r.wear = wear(all, now); r.chargers = chargerCheck(all, u);
         List<Double> cw = new ArrayList<>(); for (Db.S x : all) if (x.plug != 0 && x.cur != Db.NA && x.volt != Db.NA && u.mA(x.cur) > 300) cw.add(u.mA(x.cur) * x.volt / 1e6);
@@ -560,11 +592,17 @@ final class Insights {
         if (r.last == null || h.hour < 0 || h.n < 3 || h.hourShare < 0.35 * h.n || Double.isNaN(r.fit.on) || Double.isNaN(r.fit.off) || r.hours < r.learnNeed) return;
         Calendar c = Calendar.getInstance(); double nowH = c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) / 60.0;
         double dh = h.hour - nowH; if (dh <= 0.25) dh += 24; if (dh > 20) return;
-        int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
-        Plan p = new Plan(); p.hour = h.hour; p.hours = dh; int dow = c.get(Calendar.DAY_OF_WEEK); p.mid = Analytics.levelAfter(r.last.lvl, r.fit.on, r.fit.off, r.fw, r.fallbackOn, dow, hr, mi, dh, 1);
+        Plan p = plan2(r, dh, 1); if (p != null) { p.hour = h.hour; r.plan = p; }
+    }
+
+    /** Level after dh hours of the user's own rhythm (scale multiplies drain), with a bootstrap range. Null while still learning. */
+    static Plan plan2(Report r, double dh, double scale) {
+        if (r.last == null || Double.isNaN(r.fit.on) || Double.isNaN(r.fit.off) || r.hours < r.learnNeed) return null;
+        Calendar c = Calendar.getInstance(); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
+        Plan p = new Plan(); p.hours = dh; p.mid = Analytics.levelAfter(r.last.lvl, r.fit.on, r.fit.off, r.fw, r.fallbackOn, dow, hr, mi, dh, scale);
         p.lo = p.hi = p.mid;
-        if (r.boot.length >= 20) { double[] t = new double[r.boot.length]; for (int i = 0; i < t.length; i++) t[i] = Analytics.levelAfter(r.last.lvl, r.boot[i][0], r.boot[i][1], r.fw, r.fallbackOn, dow, hr, mi, dh, 1); p.lo = Math.min(p.mid, Analytics.quantile(t, 0.1)); p.hi = Math.max(p.mid, Analytics.quantile(t, 0.9)); }
-        r.plan = p;
+        if (r.boot.length >= 20) { double[] t = new double[r.boot.length]; for (int i = 0; i < t.length; i++) t[i] = Analytics.levelAfter(r.last.lvl, r.boot[i][0], r.boot[i][1], r.fw, r.fallbackOn, dow, hr, mi, dh, scale); p.lo = Math.min(p.mid, Analytics.quantile(t, 0.1)); p.hi = Math.max(p.mid, Analytics.quantile(t, 0.9)); }
+        return p;
     }
 
     /**

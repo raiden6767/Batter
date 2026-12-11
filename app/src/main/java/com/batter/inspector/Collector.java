@@ -84,6 +84,7 @@ final class Collector {
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
             try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
             try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
+            try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);
