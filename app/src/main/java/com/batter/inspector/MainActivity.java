@@ -549,8 +549,8 @@ public class MainActivity extends Activity {
         Insights.Plan p = Insights.plan2(r, hs[(int) ti], sc[(int) tu]); if (p == null) return;
         LinearLayout c = card("Trip check");
         line(c, String.format(Locale.US, "Away %d h, %s use: about %.0f%% left (%.0f–%.0f%%).", hs[(int) ti], un[(int) tu], p.mid, p.lo, p.hi), p.lo < 10 ? Ui.WARN : Ui.TXT);
-        Ui.btnIn(this, c, "Away for " + hs[(int) ti] + " h · change", () -> { P.put(this, "tripH", (ti + 1) % hs.length); select(3, true); });
-        Ui.btnIn(this, c, "Use: " + un[(int) tu] + " · change", () -> { P.put(this, "tripU", (tu + 1) % 3); select(3, true); });
+        Ui.btnIn(this, c, "Away: " + hs[(int) ti] + " h", () -> { P.put(this, "tripH", (ti + 1) % hs.length); select(3, true); });
+        Ui.btnIn(this, c, "Use: " + un[(int) tu], () -> { P.put(this, "tripU", (tu + 1) % 3); select(3, true); });
     }
     void forecastCard(Insights.Report r) {
         Insights.Backtest b = r.back; if (b == null || b.log.size() < 5) return;
@@ -669,7 +669,7 @@ public class MainActivity extends Activity {
         boolean restricted = Build.VERSION.SDK_INT >= 28 && getSystemService(ActivityManager.class).isBackgroundRestricted();
 
         LinearLayout c = card("Settings");
-        Ui.btnIn(this, c, "Sampling every " + P.l(this, "base", 30) + " min · change", () -> { long cur = P.l(this, "base", 30); P.put(this, "base", cur == 15 ? 30 : cur == 30 ? 60 : 15); Collector.IO.execute(() -> SampleJob.schedule(this, Collector.nextMinutes(this), true)); select(4, true); });
+        Ui.btnIn(this, c, "Sampling interval: " + P.l(this, "base", 30) + " min", () -> { long cur = P.l(this, "base", 30); P.put(this, "base", cur == 15 ? 30 : cur == 30 ? 60 : 15); Collector.IO.execute(() -> SampleJob.schedule(this, Collector.nextMinutes(this), true)); select(4, true); });
         final boolean al = P.b(this, "alerts", true), sf = P.b(this, "suff", true);
         Ui.btnIn(this, c, "Drain alerts: " + (al ? "on" : "off"), () -> { P.put(this, "alerts", !al); select(4, true); });
         Ui.btnIn(this, c, "“You can unplug now” tips: " + (sf ? "on" : "off"), () -> { P.put(this, "suff", !sf); select(4, true); });
@@ -738,7 +738,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.27");
+        small(this.card(null), "Batter 2.28");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

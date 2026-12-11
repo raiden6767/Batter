@@ -51,7 +51,7 @@ final class Ui {
     static LinearLayout row(Context c, LinearLayout card, String k, String v, int vcol) {
         LinearLayout r = new LinearLayout(c); r.setOrientation(LinearLayout.HORIZONTAL);
         TextView a = tv(c, k, 14, DIM, false), b = tv(c, v, 14, vcol, true); b.setGravity(Gravity.END);
-        r.addView(a, new LinearLayout.LayoutParams(0, -2, 1.1f)); r.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        r.addView(a, new LinearLayout.LayoutParams(0, -2, 1f)); LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2); bl.leftMargin = dp(c, 12); r.addView(b, bl); // value keeps its width, the label gives way
         card.addView(r, lp(c, -1, -2, 8)); return r;
     }
     static void bar(Context c, LinearLayout card, String label, String value, double frac, int col) {
