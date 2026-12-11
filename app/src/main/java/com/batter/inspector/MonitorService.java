@@ -93,11 +93,11 @@ public class MonitorService extends Service {
 
     Notification note() {
         String t; long now = System.currentTimeMillis();
-        if (diagEndWall > now) t = "Diagnostic session · " + Math.max(1, (diagEndWall - now) / 60000) + " min left";
-        else t = "Event-driven monitoring · no polling";
+        if (diagEndWall > now) t = "Polling every 20 s · diagnostic, " + Math.max(1, (diagEndWall - now) / 60000) + " min left";
+        else t = "Event-driven · updates on each 1% change";
         Db.S s = Db.get(this).last();
         String text = s == null ? "Starting…" : Math.round(s.lvl) + "%" + (s.temp != Db.NA ? " · " + String.format(java.util.Locale.US, "%.1f °C", s.temp / 10.0) : "");
-        try { String live = Insights.liveLine(Insights.cached(), s); if (live != null) text += " · " + live; } catch (Exception ignored) { }
+        try { String live = Insights.liveLine(Db.get(this).since(now - 3 * 3600000L, false), s, P.s(this, "rates"), P.s(this, "fon"), P.l(this, "mbias", 0) / 1000.0); if (live != null) text += " · " + live; } catch (Exception ignored) { }
         lastText = t + text;
         return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + t).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
