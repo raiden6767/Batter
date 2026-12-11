@@ -411,7 +411,6 @@ public class MainActivity extends Activity {
                 thinBar(box, "In front", fg, max, Ui.ACC); if (Build.VERSION.SDK_INT >= 29) thinBar(box, "Background", bgd, max, Ui.BLUE);
                 box.setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); list.addView(box);
             }
-            if (Build.VERSION.SDK_INT >= 29) small(list, "Background = time an app ran a foreground service (music, navigation, calls). Android shares no other background activity with apps.");
         });
     }
     void thinBar(LinearLayout c, String label, long ms, long max, int col) {
@@ -559,7 +558,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.8");
+        small(this.card(null), "Batter 2.9");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

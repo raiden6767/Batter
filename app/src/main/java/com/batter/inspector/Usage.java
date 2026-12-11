@@ -85,18 +85,41 @@ final class Usage {
     /** Time an app ran a foreground service (music, navigation, calls): the only background activity Android reports to ordinary apps (API 29+). */
     static long bgSvc(UsageStats x) { return android.os.Build.VERSION.SDK_INT >= 29 ? x.getTotalTimeForegroundServiceUsed() : 0; }
     static long total(UsageStats x) { return x.getTotalTimeInForeground() + bgSvc(x); }
+    /** Foreground time per package from resume/pause events (an app still open at `to` counts up to `to`). */
+    private static HashMap<String, Long> eventFg(Context c, long from, long to) {
+        HashMap<String, Long> tot = new HashMap<>();
+        try {
+            UsageEvents ev = c.getSystemService(UsageStatsManager.class).queryEvents(from, to);
+            UsageEvents.Event e = new UsageEvents.Event();
+            HashMap<String, Long> start = new HashMap<>();
+            while (ev != null && ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                int t = e.getEventType(); String p = e.getPackageName();
+                if (t == 1) start.put(p, e.getTimeStamp());
+                else if (t == 2 || t == 23 || t == 24) { Long st = start.remove(p); if (st != null) tot.merge(p, Math.max(0, e.getTimeStamp() - st), Long::sum); }
+                else if (t == 16) close(start, tot, e.getTimeStamp());
+            }
+            close(start, tot, to);
+        } catch (Exception ignored) { }
+        return tot;
+    }
     /** {package, ms in front, ms foreground-service} for the busiest apps. */
     static List<Object[]> top24h(Context c, int max) {
         List<Object[]> out = new ArrayList<>();
         try {
             long now = System.currentTimeMillis();
             Map<String, UsageStats> m = c.getSystemService(UsageStatsManager.class).queryAndAggregateUsageStats(now - 86400000L, now);
-            List<UsageStats> l = new ArrayList<>(m.values());
-            l.sort((a, b) -> Long.compare(total(b), total(a)));
-            for (UsageStats x : l) {
-                if (total(x) < 60000 || out.size() >= max) break;
-                if (!ignored(c, x.getPackageName())) out.add(new Object[]{x.getPackageName(), x.getTotalTimeInForeground(), bgSvc(x)});
+            // The aggregate can miss or truncate an app at bucket edges; the raw event log is the ground truth, so take the larger of the two.
+            Map<String, Long> fg = new HashMap<>(), svc = new HashMap<>();
+            for (UsageStats x : m.values()) { fg.put(x.getPackageName(), x.getTotalTimeInForeground()); svc.put(x.getPackageName(), bgSvc(x)); }
+            for (Map.Entry<String, Long> x : eventFg(c, now - 86400000L, now).entrySet()) fg.merge(x.getKey(), x.getValue(), Math::max);
+            List<Object[]> l = new ArrayList<>();
+            for (Map.Entry<String, Long> x : fg.entrySet()) {
+                long f = x.getValue(), b = svc.containsKey(x.getKey()) ? svc.get(x.getKey()) : 0;
+                if (f + b >= 60000 && !ignored(c, x.getKey())) l.add(new Object[]{x.getKey(), f, b});
             }
+            l.sort((a, b) -> Long.compare((Long) b[1] + (Long) b[2], (Long) a[1] + (Long) a[2]));
+            for (int i = 0; i < l.size() && i < max; i++) out.add(l.get(i));
         } catch (Exception ignored) { }
         return out;
     }
