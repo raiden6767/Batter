@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         scroll.addView(content); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         nav = new LinearLayout(this); nav.setBackgroundColor(Ui.CARD);
         for (int i = 0; i < TABS.length; i++) {
-            final int t = i; TextView v = Ui.tv(this, TABS[i], 13, Ui.DIM, true); v.setGravity(Gravity.CENTER); v.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14));
+            final int t = i; TextView v = Ui.dtv(this, TABS[i], 16, Ui.DIM); v.setGravity(Gravity.CENTER); v.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14));
             v.setOnClickListener(x -> select(t, false)); nav.addView(v, new LinearLayout.LayoutParams(0, -2, 1f));
         }
         root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     /** A card that shows a title and one-line summary and expands on tap; returns the body to fill. */
     LinearLayout fold(String title, String summary) {
         LinearLayout c = card(null); LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout t = new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL); t.addView(Ui.tv(this, title, 15, Ui.TXT, true)); if (summary != null) t.addView(Ui.tv(this, summary, 12, Ui.DIM, false));
+        LinearLayout t = new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL); t.addView(Ui.dtv(this, title, 20, Ui.TXT)); if (summary != null) t.addView(Ui.tv(this, summary, 12, Ui.DIM, false));
         head.addView(t, new LinearLayout.LayoutParams(0, -2, 1f)); final TextView chev = Ui.tv(this, opened.contains(title) ? "▴" : "▾", 18, Ui.DIM, false); head.addView(chev); c.addView(head);
         final LinearLayout body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(0, Ui.dp(this, 6), 0, 0); body.setVisibility(opened.contains(title) ? View.VISIBLE : View.GONE); c.addView(body);
         head.setOnClickListener(v -> { boolean o = body.getVisibility() == View.GONE; body.setVisibility(o ? View.VISIBLE : View.GONE); chev.setText(o ? "▴" : "▾"); if (o) opened.add(title); else opened.remove(title); });
@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
     TextView small(LinearLayout c, CharSequence s) { return Ui.line(this, c, s, 12, Ui.DIM, false, 6); }
     void title(String s, String sub) {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 4));
-        l.addView(Ui.tv(this, s, 24, Ui.TXT, true)); if (sub != null) l.addView(Ui.tv(this, sub, 12, Ui.DIM, false)); content.addView(l);
+        l.addView(Ui.dtv(this, s, 38, Ui.TXT)); if (sub != null) l.addView(Ui.tv(this, sub, 12, Ui.DIM, false)); content.addView(l);
     }
     void open(String action, String pkg) {
         try { Intent i = new Intent(action); if (pkg != null) i.setData(Uri.parse("package:" + pkg)); startActivity(i); }
@@ -117,16 +117,16 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ NOW
     TextView cell(LinearLayout row, String label) {
         LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL);
-        c.addView(Ui.tv(this, label, 11, Ui.DIM, false)); TextView v = Ui.tv(this, "—", 19, Ui.TXT, true); c.addView(v);
+        c.addView(Ui.tv(this, label, 11, Ui.DIM, false)); TextView v = Ui.dtv(this, "—", 26, Ui.TXT); c.addView(v);
         row.addView(c, new LinearLayout.LayoutParams(0, -2, 1f)); return v;
     }
     void now() {
         title("Batter", null);
         LinearLayout hero = card(null);
-        ring = new Ui.Ring(this); LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(Ui.dp(this, 190), Ui.dp(this, 190)); rp.gravity = Gravity.CENTER_HORIZONTAL; hero.addView(ring, rp);
-        tStatus = Ui.line(this, hero, "", 14, Ui.DIM, false, 4); tStatus.setGravity(Gravity.CENTER);
-        tRun = Ui.line(this, hero, "", 26, Ui.TXT, true, 6); tRun.setGravity(Gravity.CENTER);
-        tRunSub = Ui.line(this, hero, "", 12, Ui.DIM, false, 2); tRunSub.setGravity(Gravity.CENTER);
+        ring = new Ui.Ring(this); LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)); hero.addView(ring, rp);
+        tStatus = Ui.line(this, hero, "", 14, Ui.DIM, false, 8); 
+        tRun = Ui.line(this, hero, "", 32, Ui.TXT, false, 10); tRun.setTypeface(Ui.disp(this));
+        tRunSub = Ui.line(this, hero, "", 12, Ui.DIM, false, 2);
         LinearLayout live = card("Live");
         LinearLayout r1 = new LinearLayout(this), r2 = new LinearLayout(this); live.addView(r1, Ui.lp(this, -1, -2, 8)); live.addView(r2, Ui.lp(this, -1, -2, 12));
         tCur = cell(r1, "Current"); tPow = cell(r1, "Power"); tVolt = cell(r2, "Voltage"); tTemp = cell(r2, "Temperature");
@@ -340,7 +340,7 @@ public class MainActivity extends Activity {
         int[] hrs = {24, 72, 168}; String[] nm = {"24 h", "3 days", "7 days"};
         for (int i = 0; i < 3; i++) {
             final int hh = hrs[i]; Button b = Ui.btn(this, nm[i], () -> { histHours = hh; select(1, false); });
-            if (hh == histHours) b.setBackground(Ui.round(0xFF2C5A4A, 12, this));
+            if (hh == histHours) b.setBackground(Ui.round(0xFF3D4A14, 6, this));
             chips.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1f)); ((LinearLayout.LayoutParams) b.getLayoutParams()).setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
         }
         content.addView(chips);
@@ -738,7 +738,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.28");
+        small(this.card(null), "Batter 2.29");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
