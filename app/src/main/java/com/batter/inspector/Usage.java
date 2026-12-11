@@ -165,4 +165,18 @@ final class Usage {
         } catch (Exception ignored) { }
         return out;
     }
+
+    /** {count, total ms} of screen-on sessions shorter than 8 s in [from, to]: glances at notifications and accidental wakes. */
+    static long[] quickWakes(Context c, long from, long to) {
+        long n = 0, ms = 0;
+        try {
+            UsageEvents ev = c.getSystemService(UsageStatsManager.class).queryEvents(from, to); UsageEvents.Event e = new UsageEvents.Event(); long t0 = -1;
+            while (ev != null && ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                if (e.getEventType() == 15) t0 = e.getTimeStamp();
+                else if (e.getEventType() == 16 && t0 >= 0) { long d = e.getTimeStamp() - t0; if (d < 8000) { n++; ms += d; } t0 = -1; }
+            }
+        } catch (Exception ignored) { }
+        return new long[]{n, ms};
+    }
 }

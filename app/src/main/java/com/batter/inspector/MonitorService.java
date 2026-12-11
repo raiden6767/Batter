@@ -97,8 +97,9 @@ public class MonitorService extends Service {
         else t = "Event-driven monitoring · no polling";
         Db.S s = Db.get(this).last();
         String text = s == null ? "Starting…" : Math.round(s.lvl) + "%" + (s.temp != Db.NA ? " · " + String.format(java.util.Locale.US, "%.1f °C", s.temp / 10.0) : "");
+        try { String live = Insights.liveLine(Insights.cached(), s); if (live != null) text += " · " + live; } catch (Exception ignored) { }
         lastText = t + text;
-        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + t).setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
+        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + t).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
     }
     void update() {
