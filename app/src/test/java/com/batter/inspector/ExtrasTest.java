@@ -81,6 +81,17 @@ public class ExtrasTest {
         P.put(ctx, "live", "garbage|x|"); assertFalse(Extras.loadLive(ctx).ok);
     }
 
+    @Test public void chargeLimitAlertFiresOncePerChargeAtTheUsersLevel() {
+        android.content.Context ctx = org.robolectric.RuntimeEnvironment.getApplication(); P.put(ctx, "remDone", false);
+        android.app.NotificationManager nm = ctx.getSystemService(android.app.NotificationManager.class); long t = System.currentTimeMillis();
+        P.put(ctx, "remLvl", 85L);
+        Extras.chargeReminder(ctx, s(t, 1, 80, 1, 300, 0, 4000)); assertEquals("below the limit: silent", 0, org.robolectric.Shadows.shadowOf(nm).size());
+        Extras.chargeReminder(ctx, s(t, 2, 86, 1, 300, 0, 4000)); assertEquals(1, org.robolectric.Shadows.shadowOf(nm).size());
+        Extras.chargeReminder(ctx, s(t, 3, 90, 1, 300, 0, 4000)); assertEquals("only once per charge", 1, org.robolectric.Shadows.shadowOf(nm).size());
+        nm.cancelAll(); Extras.chargeReminder(ctx, s(t, 4, 88, 0, 300, 0, 4000)); Extras.chargeReminder(ctx, s(t, 5, 86, 1, 300, 0, 4000)); assertEquals("re-armed after unplugging", 1, org.robolectric.Shadows.shadowOf(nm).size());
+        P.put(ctx, "remLvl", 0L); P.put(ctx, "remDone", false);
+    }
+
     @Test public void summaryAndTripPlan() {
         Insights.Report r = new Insights.Report(); long now = 1_700_000_000_000L; r.now = now;
         assertTrue(Insights.summary(r).startsWith("Battery report"));

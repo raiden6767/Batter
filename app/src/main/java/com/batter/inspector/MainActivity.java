@@ -394,6 +394,13 @@ public class MainActivity extends Activity {
         line(c, String.format(Locale.US, "About %.1f full charge cycles in the last 30 days", r.cycles), Ui.TXT);
         if (Double.isNaN(r.rated)) Ui.btnIn(this, c, "Enter rated capacity (mAh)…", this::askRated);
     }
+    void askLimit() {
+        EditText e = new EditText(this); e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); e.setHint("e.g. 80 (anything from 30 to 100)");
+        long cur = P.l(this, "remLvl", 0); if (cur > 0) e.setText(String.valueOf(cur));
+        new AlertDialog.Builder(this).setTitle("Notify me when charging reaches…").setMessage("Batter can't stop charging; your phone's own limit does that. This tells you to unplug.").setView(e)
+            .setPositiveButton("Save", (d, w) -> { try { long v = Long.parseLong(e.getText().toString().trim()); if (v >= 30 && v <= 100) P.put(this, "remLvl", v); } catch (Exception ignored) { } select(tab, true); })
+            .setNeutralButton("Turn off", (d, w) -> { P.put(this, "remLvl", 0L); select(tab, true); }).setNegativeButton("Cancel", null).show();
+    }
     void askRated() {
         EditText e = new EditText(this); e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); e.setHint("e.g. 5000");
         new AlertDialog.Builder(this).setTitle("Rated battery capacity (mAh)").setView(e).setPositiveButton("Save", (d, w) -> {
@@ -620,7 +627,7 @@ public class MainActivity extends Activity {
         final int[] bo = {-1, 20, 22, 23, 0}; final long bh = P.l(this, "budgetH", -1);
         Ui.btnIn(this, c, "Battery budget: " + (bh < 0 ? "off" : String.format(Locale.US, "last until %02d:00", bh)) + " · change", () -> { int i = 0; for (int k = 0; k < bo.length; k++) if (bo[k] == bh) i = k; P.put(this, "budgetH", (long) bo[(i + 1) % bo.length]); select(4, true); });
         final long rl = P.l(this, "remLvl", 0);
-        Ui.btnIn(this, c, "Unplug reminder: " + (rl <= 0 ? "off" : "at " + rl + "%") + " · change", () -> { P.put(this, "remLvl", rl <= 0 ? 80L : rl == 80 ? 90L : 0L); select(4, true); });
+        Ui.btnIn(this, c, "Charge limit alert: " + (rl <= 0 ? "off" : "at " + rl + "%") + " · change", this::askLimit);
         Ui.btnIn(this, c, "Reliable mode: " + (rel ? "on" : "off"), () -> { P.put(this, "reliable", !rel); if (rel) MonitorService.stop(this); else MonitorService.start(this, 0); select(4, true); });
 
         if (restricted) opened.add("Monitoring");
@@ -669,7 +676,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.18");
+        small(this.card(null), "Batter 2.19");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

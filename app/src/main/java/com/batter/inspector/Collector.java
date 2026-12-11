@@ -129,7 +129,9 @@ final class Collector {
         if (!l.isEmpty()) {
             Db.S a = l.get(0);
             boolean idle = l.size() == 3 && l.get(1).lvl == a.lvl && l.get(2).lvl == a.lvl && a.plug == 0 && a.scr == 0 && l.get(1).scr == 0;
-            if (a.plug != 0) { if (a.lvl >= 98) { m = 120; why = "Charged and stable"; } else why = "Charging"; }
+            long lim = P.l(ctx, "remLvl", 0);
+            if (a.plug != 0 && lim > 0 && a.lvl < lim && !P.b(ctx, "remDone", false)) { m = (int) Math.max(2, Math.min(15, (lim - a.lvl) * 0.7)); why = "Watching for your charge limit"; } // check often enough to catch the limit
+            else if (a.plug != 0) { if (a.lvl >= 98) { m = 120; why = "Charged and stable"; } else why = "Charging"; }
             else if (a.lvl <= 15) { m = 15; why = "Low battery"; }
             else if (System.currentTimeMillis() - P.l(ctx, "alertT", 0) < 6 * 3600000L) { m = 15; why = "Following up a drain anomaly"; }
             else if (idle) { m = Math.max(base, 60); why = "Stable standby"; }

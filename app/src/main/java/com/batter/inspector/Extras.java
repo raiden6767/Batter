@@ -137,7 +137,7 @@ final class Extras {
         android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
         nm.createNotificationChannel(new android.app.NotificationChannel("alerts", "Drain alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT));
         nm.notify(3, new android.app.Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("Battery at " + Math.round(s.lvl) + "%")
-                .setContentText("You can unplug now. Staying above " + lim + "% adds a little wear.").setAutoCancel(true).build());
+                .setContentText("You set a limit of " + lim + "%. Unplugging now keeps the battery gentler.").setAutoCancel(true).build());
     }
 
     // ------------------------------------------------------------------ live notification state
