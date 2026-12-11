@@ -487,16 +487,16 @@ final class Insights {
         }
     }
 
-    /** The last finished report without ever computing one (safe on the main thread). */
-    static synchronized Report cached() { return cache; }
-
-    /** "4.2 %/h · 15 h left": recent measured drain (last 3 h of discharge) and the time that rate would last. Null when charging or not enough data. */
-    static String liveLine(Report r, Db.S last) {
-        if (r == null || last == null || last.plug != 0) return null;
-        double drop = 0, h = 0; for (Iv v : r.ivs) if (v.end >= last.wall - 3 * H && v.end <= last.wall + 60000) { drop += v.rawDrop; h += v.dtH; }
-        double rate = h >= 0.5 ? drop / h : Double.NaN; if (Double.isNaN(rate) || rate < 0.05) rate = Double.NaN;
-        if (Double.isNaN(rate)) return null;
-        return String.format(Locale.US, "%.1f %%/h · %s left", rate, Ui.dur(last.lvl / rate));
+    /** "4.2 %/h · 15 h at this rate": average drain over the last 3 h of unplugged samples (same boot, no charging) and how long the battery lasts at that rate. Null when charging, or when the drop is too small (under 3 points) to trust. */
+    static String liveLine(List<Db.S> recent, Db.S last) {
+        if (recent == null || last == null || last.plug != 0) return null;
+        Db.S first = null;
+        for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if (s.plug != 0 || s.boot != last.boot || s.wall < last.wall - 3 * H) break; first = s; }
+        if (first == null || first == last) return null;
+        double h = (last.el - first.el) / (double) H, drop = first.lvl - last.lvl;
+        if (h < 0.4 || drop < 3) return null;
+        double rate = drop / h;
+        return String.format(Locale.US, "%.1f %%/h · %s at this rate", rate, Ui.dur(last.lvl / rate));
     }
 
     /** Plain-text battery report to share (e.g. when selling the phone). */
