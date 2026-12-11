@@ -52,11 +52,14 @@ public class ExtrasTest {
     @Test public void liveLineAndSummaryAndTripPlan() {
         Insights.Report r = new Insights.Report(); long now = 1_700_000_000_000L; r.now = now;
         List<Db.S> rec = new ArrayList<>(); for (int i = 0; i <= 4; i++) rec.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, 66 - i * 3, 0, 300, 0, 3800)); // 3 points per 30 min = 6 %/h
-        Db.S last = rec.get(4); String line = Insights.liveLine(rec, last); assertNotNull(line); assertTrue(line, line.startsWith("6.0 %/h") && line.contains("at this rate"));
+        Db.S last = rec.get(4); String line = Insights.liveLine(rec, last, "", "", 0); assertNotNull(line); assertTrue(line, line.startsWith("6.0 %/h") && line.contains("at this rate"));
         assertTrue(line, line.contains("9 h 0 min") || line.contains("9 h"));
-        Db.S plugged = s(now, 1_000_000L + 4 * 1800000L, 54, 1, 300, 0, 3800); assertNull(Insights.liveLine(rec, plugged));
-        List<Db.S> flat = new ArrayList<>(); for (int i = 0; i <= 4; i++) flat.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, 66, 0, 300, 0, 3800)); assertNull("no drop: no estimate", Insights.liveLine(flat, flat.get(4)));
-        assertNull(Insights.liveLine(null, last));
+        StringBuilder fon = new StringBuilder(); for (int i = 0; i < 24; i++) fon.append(i < 8 ? 0.02 : 0.2).append(i < 23 ? "," : "");
+        String pm = Insights.liveLine(rec, last, "12,0.5", fon.toString(), 0); assertNotNull(pm); assertTrue(pm, pm.contains("your usual day") && pm.startsWith("6.0 %/h"));
+        String pm2 = Insights.liveLine(rec, last, "12,0.5", fon.toString(), 0.5); assertNotEquals(pm, pm2); assertNotNull(Insights.liveLine(rec, last, "garbage", "x", 0));
+        Db.S plugged = s(now, 1_000_000L + 4 * 1800000L, 54, 1, 300, 0, 3800); assertNull(Insights.liveLine(rec, plugged, "", "", 0));
+        List<Db.S> flat = new ArrayList<>(); for (int i = 0; i <= 4; i++) flat.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, 66, 0, 300, 0, 3800)); assertNull("no drop: no estimate", Insights.liveLine(flat, flat.get(4), "", "", 0));
+        assertNull(Insights.liveLine(null, last, "", "", 0));
         assertTrue(Insights.summary(r).startsWith("Battery report"));
         assertNull("still learning: no trip plan", Insights.plan2(r, 8, 1));
     }
