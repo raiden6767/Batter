@@ -148,10 +148,10 @@ export const Table: React.FC<{t0: number; rows: {label: string; at: number; cell
 /* ---------- ending ---------- */
 export const Wordmark: React.FC<{ls: Line[]; t0: number}> = ({ls, t0}) => {
   const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig();
-  const e = ease(f, 0, 9); const drift = 1 + 0.035 * ease(f, 0, D, theme.ease.inOut);
+  const e = ease(f, 0, 9); const out = ease(f, D - 12, D, theme.ease.in); const drift = (1 + 0.07 * ease(f, 0, D, theme.ease.inOut)) * (1 - 0.1 * out);
   const sub = ease(f, 14, 28);
   return (
-    <AbsoluteFill style={{alignItems: 'center', justifyContent: 'center'}}>
+    <AbsoluteFill style={{alignItems: 'center', justifyContent: 'center', opacity: 1 - 0.7 * out}}>
       <div style={{transform: `scale(${drift * (1 + (1 - e) * 2.4)})`, opacity: Math.min(1, e * 4), fontFamily: theme.font, fontWeight: 800, fontSize: 285, letterSpacing: -12, color: theme.c.green, textShadow: `0 0 90px rgba(59,229,159,0.35)`, lineHeight: 1}}>Batter</div>
       <div style={{marginTop: 40, fontFamily: theme.font, fontWeight: 550, fontSize: 44, color: theme.c.ink, opacity: sub, transform: `translateY(${(1 - sub) * 18}px)`}}>A prototype. Private by design.</div>
       <div style={{marginTop: 22, fontFamily: theme.font, fontWeight: 500, fontSize: 28, color: theme.c.dim, opacity: sub * 0.85}}>Screens in this film use demo data.</div>

@@ -19,7 +19,7 @@ for i, (id_, text, gap) in enumerate(L):
     info = sf.info(f); dur = info.frames / info.samplerate
     start = 0.0 if i == 0 else math.ceil((prev_end + 0.25 + gap) / G - 1e-9) * G
     lines.append(dict(id=id_, text=text, start=start, vo=start + LEAD, dur=round(dur, 3))); prev_end = start + LEAD + dur
-total = math.ceil((prev_end + 1.4) / G) * G
+total = math.ceil((prev_end + 0.85) / G) * G
 json.dump(dict(fps=30, total=total, lines=lines), open('public/timeline.json', 'w'), indent=1)
 for l in lines: print(f"{l['id']} {l['start']:6.1f}s vo {l['vo']:6.2f}+{l['dur']:.2f}  {l['text'][:50]}")
 print('total', total)

@@ -1,5 +1,5 @@
 import React from 'react';
-import {AbsoluteFill, Sequence} from 'remotion';
+import {AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
 import {Ground, Overlay, Caption, TabShot, Hook, Table, Wordmark} from './parts';
 import {line, lines, total, fr, wordT} from './time';
 import {theme} from './theme';
@@ -44,6 +44,13 @@ const G: Scene[] = [
   {ids: ['E1'], hold: true, render: ({t0, ls}) => <Wordmark ls={ls} t0={t0} />},
 ];
 
+/** the outgoing scene (captions, table) leaves in the 8 frames it overlaps its successor */
+const Fade: React.FC<{ov: boolean; children: React.ReactNode}> = ({ov, children}) => {
+  const f = useCurrentFrame(); const {durationInFrames: D} = useVideoConfig();
+  const o = ov ? interpolate(f, [D - 8, D - 5], [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}) : 1;
+  return <AbsoluteFill style={{opacity: o}}>{children}</AbsoluteFill>;
+};
+
 export const Film: React.FC = () => {
   const starts = G.map((s) => line(s.ids[0]).start);
   return (
@@ -54,7 +61,7 @@ export const Film: React.FC = () => {
         const nextCont = i + 1 < G.length && G[i + 1].cont;
         const dur = fr(b) - fr(a) + (nextCont || i + 1 === G.length ? 0 : 8);
         const ls = s.ids.map(line);
-        return <Sequence key={s.ids[0]} from={fr(a)} durationInFrames={dur}>{s.render({t0: a, ls})}</Sequence>;
+        return <Sequence key={s.ids[0]} from={fr(a)} durationInFrames={dur}><Fade ov={dur > fr(b) - fr(a)}>{s.render({t0: a, ls})}</Fade></Sequence>;
       })}
       <Overlay />
     </AbsoluteFill>
