@@ -18,9 +18,11 @@ final class Extras {
     }
 
     /** Walks consecutive samples (same boot, gap <= 100 min, no diagnostic rows) from `since` to `now`. */
-    static Dwell dwell(List<Db.S> ss, Units u, long since) {
+    static Dwell dwell(List<Db.S> ss, Units u, long since) { return dwell(ss, u, since, Long.MAX_VALUE); }
+    static Dwell dwell(List<Db.S> ss, Units u, long since, long until) {
         Dwell d = new Dwell(); Db.S p = null; long first = Long.MAX_VALUE, last = 0;
         for (Db.S s : ss) {
+            if (s.wall > until) break;
             if (s.mode == Collector.DIAG || s.wall < since) { p = null; continue; }
             if (s.temp != Db.NA && (Double.isNaN(d.hottest) || s.temp / 10.0 > d.hottest)) { d.hottest = s.temp / 10.0; d.hottestAt = s.wall; }
             if (p != null && p.boot == s.boot && s.el > p.el && s.el - p.el <= 100 * 60000L) {
@@ -133,7 +135,7 @@ final class Extras {
         if (lim <= 0 || s == null) return;
         if (s.plug == 0) { P.put(c, "remDone", false); return; }
         if (s.lvl < lim || P.b(c, "remDone", false)) return;
-        P.put(c, "remDone", true);
+        P.put(c, "remDone", true); if (!mayNotify(c, "chg")) return;
         android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
         nm.createNotificationChannel(new android.app.NotificationChannel("alerts", "Drain alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT));
         nm.notify(3, new android.app.Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("Battery at " + Math.round(s.lvl) + "%")
@@ -142,7 +144,7 @@ final class Extras {
 
     // ------------------------------------------------------------------ live notification state
     /** What the notification needs from the analysis, saved after each analysis so the sampler never has to run one. */
-    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); boolean ok; }
+    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(); boolean ok; }
 
     static void saveLive(Context c, Insights.Report r) {
         StringBuilder b = new StringBuilder();
@@ -152,6 +154,7 @@ final class Extras {
         for (int k = 0; k < 2; k++) for (int i = 0; i < 24; i++) b.append(r.fw[k][i]).append(i < 23 || k == 0 ? "," : "");
         b.append('|'); boolean first = true;
         for (Insights.AppA a : r.apps) if (a.rate >= 1 && a.pkg.indexOf('=') < 0 && a.pkg.indexOf(',') < 0) { b.append(first ? "" : ",").append(a.pkg).append('=').append(a.rate); first = false; }
+        b.append('|'); for (int k = 0; k < 4; k++) b.append(r.curve == null ? Double.NaN : r.curve[k]).append(k < 3 ? "," : "");
         P.put(c, "live", b.toString());
     }
 
@@ -163,6 +166,7 @@ final class Extras {
             L.offX = Double.parseDouble(h[4]); L.onX = Double.parseDouble(h[5]); L.share = Double.parseDouble(h[6]); L.plugH = Integer.parseInt(h[7]);
             String[] f = sec[1].split(","); if (f.length != 48) return L; for (int i = 0; i < 48; i++) L.fw[i / 24][i % 24] = Double.parseDouble(f[i]);
             if (!sec[2].isEmpty()) for (String a : sec[2].split(",")) { int e = a.lastIndexOf('='); if (e > 0) L.app.put(a.substring(0, e), Double.parseDouble(a.substring(e + 1))); }
+            if (sec.length >= 4) { String[] cv = sec[3].split(","); if (cv.length == 4) for (int i = 0; i < 4; i++) L.curve[i] = Double.parseDouble(cv[i]); }
             L.ok = !Double.isNaN(L.on) && !Double.isNaN(L.off) && L.on > 0 && L.off >= 0;
         } catch (RuntimeException e) { L.ok = false; }
         return L;
@@ -182,8 +186,8 @@ final class Extras {
         double h = (last.el - first.el) / (double) H;
         if (plugged) {
             double rise = last.lvl - first.lvl; if (h < 0.15 || rise < 2) return out; double rate = rise / h;
-            String t80 = last.lvl < 80 ? "80% in ~" + Ui.dur((80 - last.lvl) / rate) + " · " : "";
-            out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s (slows near the top)", rate, t80, Ui.dur(Math.max(0, 80 - last.lvl) / rate + (100 - Math.max(80, last.lvl)) / (rate * 0.5)))); return out;
+            boolean learned = false; for (double x : L.curve) if (!Double.isNaN(x)) learned = true;
+            out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s %s", rate, last.lvl < 80 ? "80% in ~" + Ui.dur(chargeH(L.curve, last.lvl, 80, rate)) + " · " : "", Ui.dur(chargeH(L.curve, last.lvl, 100, rate)), learned ? "(from your past charges)" : "(slows near the top)")); return out;
         }
         double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return out; double rate = drop / h;
         double on = L.on, off = L.off;
@@ -194,8 +198,219 @@ final class Extras {
         if (ar != null) out.add(String.format(Locale.US, "%s: ~%.0f %%/h · %s if you stay in it", label.apply(last.top), ar, Ui.dur(last.lvl / ar)));
         if (L.ok && L.plugH >= 0) {
             double dh = L.plugH - (hr + mi / 60.0); if (dh <= 0.25) dh += 24;
-            if (dh <= 20) { double lv = Analytics.levelAfter(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, dh, 1); out.add(String.format(Locale.US, "%s≈ %.0f%% at your usual %02d:00 charge", lv < 10 ? "Low: " : "", lv, L.plugH)); }
+            if (dh <= 20) { double lv = Analytics.levelAfter(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, dh, 1); double sv = 0.5 * (on - off); out.add(String.format(Locale.US, "%s≈ %.0f%% at your usual %02d:00 charge%s", lv < 10 ? "Low: " : "", lv, L.plugH, lv < 15 && sv >= 1 ? String.format(Locale.US, " · 30 min less screen ≈ +%.0f%%", sv) : "")); }
+        }
+        if (last.temp != Db.NA && last.temp < 100) out.add(String.format(Locale.US, "Cold battery (%.0f °C): cold lowers usable capacity, so real time left may be shorter (experimental note)", last.temp / 10.0));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ alert switches, quiet hours, helper
+    static final String[][] ALERTS = {{"low", "Low before usual charge"}, {"anom", "Unusual standby drain"}, {"chg", "Charge-limit alert"}, {"rep", "Charge report on unplug"},
+            {"app", "App behaviour changes"}, {"rcpt", "Nightly receipt"}, {"recal", "Gauge recalibration steps"}};
+    /** False when this alert type is switched off, or quiet hours (22:00-07:00) are on and it is night. */
+    static boolean mayNotify(Context c, String key) {
+        if (!P.b(c, "al_" + key, true)) return false;
+        if (P.b(c, "quiet", false)) { int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY); if (h >= 22 || h < 7) return false; }
+        return true;
+    }
+    static void note(Context c, int id, String title, String text) {
+        android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
+        nm.createNotificationChannel(new android.app.NotificationChannel("alerts", "Drain alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(id, new android.app.Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
+                .setStyle(new android.app.Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build());
+    }
+    static double[] noCurve() { return new double[]{Double.NaN, Double.NaN, Double.NaN, Double.NaN}; }
+
+    // ------------------------------------------------------------------ learned charge curve
+    /** %/h gained in the bands <50, 50-80, 80-90, 90-100 from consecutive charging samples; NaN for a band with under 0.5 h of data. */
+    static double[] curve(List<Db.S> ss) {
+        double[] pts = new double[4], hrs = new double[4], out = noCurve(); Db.S p = null;
+        for (Db.S s : ss) {
+            if (s.mode == Collector.DIAG) { p = null; continue; }
+            if (p != null && p.plug != 0 && s.plug != 0 && p.boot == s.boot && s.el > p.el && s.el - p.el <= 40 * 60000L && s.lvl >= p.lvl && p.lvl < 99) {
+                double mid = (s.lvl + p.lvl) / 2; int k = mid < 50 ? 0 : mid < 80 ? 1 : mid < 90 ? 2 : 3; pts[k] += s.lvl - p.lvl; hrs[k] += (s.el - p.el) / (double) H;
+            }
+            p = s;
+        }
+        for (int k = 0; k < 4; k++) if (hrs[k] >= 0.5 && pts[k] >= 2) out[k] = pts[k] / hrs[k];
+        return out;
+    }
+    /** Hours to charge from `from` to `to`: learned band rates where known, else the live rate (halved above 80%). NaN when nothing is known. */
+    static double chargeH(double[] cv, double from, double to, double rateNow) {
+        double sum = 0; int n = 0; for (double x : cv) if (!Double.isNaN(x)) { sum += x; n++; }
+        double base = rateNow > 0 ? rateNow : n > 0 ? sum / n : Double.NaN; if (Double.isNaN(base)) return Double.NaN;
+        int[] b = {0, 50, 80, 90, 100}; double t = 0;
+        for (int k = 0; k < 4; k++) { double lo = Math.max(from, b[k]), hi = Math.min(to, b[k + 1]); if (hi > lo) t += (hi - lo) / (!Double.isNaN(cv[k]) ? cv[k] : k < 2 ? base : base * 0.5); }
+        return t;
+    }
+
+    // ------------------------------------------------------------------ charge report on unplug
+    static void onUnplug(Context c) {
+        try {
+            if (!mayNotify(c, "rep")) return;
+            List<Db.Sess> cs = Db.get(c).sessions(System.currentTimeMillis() - 30 * DAY, 1); if (cs.isEmpty()) return;
+            String t = chargeReport(cs.get(cs.size() - 1), cs.subList(0, cs.size() - 1), new Units(c)); if (t != null) note(c, 5, "Charge finished", t);
+        } catch (Exception ignored) { }
+    }
+    static String chargeReport(Db.Sess s, List<Db.Sess> before, Units u) {
+        double h = (s.t1 - s.t0) / (double) H, rise = s.l1 - s.l0; if (h < 0.17 || rise < 3) return null;
+        StringBuilder b = new StringBuilder(String.format(Locale.US, "%.0f%% → %.0f%% in %s (+%.0f %%/h)", s.l0, s.l1, Ui.dur(h), rise / h));
+        double a = u.mAh(s.c0), z = u.mAh(s.c1); if (!Double.isNaN(a) && !Double.isNaN(z) && z > a) b.append(String.format(Locale.US, " · ~%.1f Wh into the battery", (z - a) * 3.85 / 1000));
+        if (s.tmax != Db.NA) b.append(String.format(Locale.US, " · max %.1f °C", s.tmax / 10.0));
+        List<Double> r = new ArrayList<>();
+        for (Db.Sess x : before) { double hh = (x.t1 - x.t0) / (double) H, rs = x.l1 - x.l0; if (hh >= 0.17 && rs >= 15 && x.src == s.src) r.add(rs / hh); }
+        if (r.size() >= 3 && rise >= 15) { Collections.sort(r); double med = r.get(r.size() / 2); if (rise / h < 0.75 * med) b.append(String.format(Locale.US, ". Slower than your usual +%.0f %%/h on this charger. Try another cable or adapter.", med)); }
+        return b.toString();
+    }
+
+    // ------------------------------------------------------------------ per-app behaviour baselines
+    /** st: pkg -> {days seen, mean background bytes, mean foreground-service ms}. Returns alerts for apps at 3x their own baseline, then folds today in (EWMA 0.15 after 5 days). */
+    static List<String> appStep(Map<String, double[]> st, List<Object[]> l, java.util.function.Function<String, String> label) {
+        List<String> out = new ArrayList<>();
+        for (Object[] o : l) {
+            String p = (String) o[0]; double fgs = ((Number) o[2]).doubleValue(), net = o.length > 3 ? ((Number) o[3]).doubleValue() : 0;
+            double[] b = st.get(p); if (b == null) { b = new double[3]; st.put(p, b); }
+            if (b[0] >= 5) {
+                if (net >= 50e6 && net >= 3 * Math.max(b[1], 1e6)) out.add(String.format(Locale.US, "%s used %.0f MB of background data in the last day (usually %.0f MB).", label.apply(p), net / 1e6, b[1] / 1e6));
+                if (fgs >= 30 * 60000.0 && fgs >= 3 * Math.max(b[2], 5 * 60000.0)) out.add(String.format(Locale.US, "%s ran a foreground service for %.0f min in the last day (usually %.0f min).", label.apply(p), fgs / 60000, b[2] / 60000));
+            }
+            double k = b[0] < 5 ? 1.0 / (b[0] + 1) : 0.15; b[1] += k * (net - b[1]); b[2] += k * (fgs - b[2]); b[0]++;
         }
         return out;
+    }
+    static Map<String, double[]> loadBase(String s) {
+        Map<String, double[]> m = new HashMap<>();
+        for (String e : s.split(",")) { try { int i = e.lastIndexOf('='); String[] f = e.substring(i + 1).split(":"); if (i > 0) m.put(e.substring(0, i), new double[]{Double.parseDouble(f[0]), Double.parseDouble(f[1]), Double.parseDouble(f[2])}); } catch (RuntimeException ignored) { } }
+        return m;
+    }
+    static String saveBase(Map<String, double[]> m) {
+        List<Map.Entry<String, double[]>> l = new ArrayList<>(m.entrySet()); l.sort((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0])); StringBuilder b = new StringBuilder();
+        for (int i = 0; i < l.size() && i < 80; i++) { String k = l.get(i).getKey(); if (k.indexOf(',') >= 0 || k.indexOf('=') >= 0) continue; double[] v = l.get(i).getValue(); b.append(b.length() > 0 ? "," : "").append(k).append('=').append(v[0]).append(':').append(v[1]).append(':').append(v[2]); }
+        return b.toString();
+    }
+    /** About once a day: compare each app's last 24 h with its own history. Needs usage access. */
+    static void appWatch(Context c) {
+        long now = System.currentTimeMillis(); if (now - P.l(c, "appT", 0) < 20 * H || !Usage.has(c)) return; P.put(c, "appT", now);
+        Map<String, double[]> st = loadBase(P.s(c, "appb")); List<String> a = appStep(st, Usage.top24h(c, 40), p -> Usage.label(c, p)); P.put(c, "appb", saveBase(st));
+        if (!a.isEmpty() && mayNotify(c, "app")) note(c, 6, "An app is behaving differently", String.join("\n", a.subList(0, Math.min(3, a.size()))));
+    }
+
+    // ------------------------------------------------------------------ week-on-week, bedtime, receipt, status, streak
+    static String compare(List<double[]> days) {
+        if (days.size() < 2) return null; double[] a = days.get(days.size() - 1), b = null;
+        for (double[] x : days) if (Math.abs(x[0] - (a[0] - 7 * DAY)) < 3 * H) b = x;
+        if (b == null) return null;
+        return String.format(Locale.US, "%s vs the same day last week: %.0f%% vs %.0f%% used · screen %.1f h vs %.1f h", new java.text.SimpleDateFormat("EEEE", Locale.getDefault()).format(new Date((long) a[0])),
+                a[3] * 24 / a[1], b[3] * 24 / b[1], a[2] * 24 / a[1], b[2] * 24 / b[1]);
+    }
+    /** Median end time (hour of day) of your overnight screen-off stretches, NaN with under 4. */
+    static double wakeHour(List<Insights.Run> runs) {
+        List<Double> w = new ArrayList<>(); Calendar c = Calendar.getInstance();
+        for (Insights.Run x : runs) { if (x.dtH < 4) continue; c.setTimeInMillis(x.s0); int h = c.get(Calendar.HOUR_OF_DAY); if (h < 21 && h > 3) continue; c.setTimeInMillis(x.end); w.add(c.get(Calendar.HOUR_OF_DAY) + c.get(Calendar.MINUTE) / 60.0); }
+        if (w.size() < 4) return Double.NaN; Collections.sort(w); return w.get(w.size() / 2);
+    }
+    static String hm(double h) { h = ((h % 24) + 24) % 24; int m = (int) Math.round(h * 60) % 1440; return String.format(Locale.US, "%02d:%02d", m / 60, m % 60); }
+    /** Evening only. Advice, not control: when to plug in so 80% is reached about when you usually wake. */
+    static String bedtime(Insights.Report r, Calendar now) {
+        int hr = now.get(Calendar.HOUR_OF_DAY); if (r.last == null || r.last.plug != 0 || r.curve == null || !(hr >= 20 || hr <= 2) || r.last.lvl >= 80) return null;
+        double w = wakeHour(r.runs), t = chargeH(r.curve, r.last.lvl, 80, 0); if (Double.isNaN(w) || Double.isNaN(t)) return null;
+        double nowH = hr + now.get(Calendar.MINUTE) / 60.0, left = ((w - nowH) % 24 + 24) % 24;
+        if (t + 0.25 >= left) return String.format(Locale.US, "Plug in now: reaching 80%% takes about %s and you usually wake around %s.", Ui.dur(t), hm(w));
+        return String.format(Locale.US, "To be at 80%% when you wake (~%s), plug in around %s. Charging takes about %s from here.", hm(w), hm(w - t - 0.25), Ui.dur(t));
+    }
+    static String receipt(Insights.Report r, java.util.function.Function<String, String> label) {
+        Calendar c = Calendar.getInstance(); c.setTimeInMillis(r.now); c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0);
+        double[] d = null; double sum = 0; int n = 0;
+        for (double[] a : r.days) { if (a[0] == c.getTimeInMillis()) d = a; else { sum += a[3] * 24 / a[1]; n++; } }
+        if (d == null) return null;
+        StringBuilder b = new StringBuilder(String.format(Locale.US, "Used about %.0f%% today", d[3] * 24 / d[1])); if (n >= 3) b.append(String.format(Locale.US, " (usual %.0f%%)", sum / n));
+        b.append(String.format(Locale.US, " · screen on %.1f h", d[2] * 24 / d[1]));
+        if (r.apps.size() >= 1) { b.append(" · top: ").append(label.apply(r.apps.get(0).pkg)); if (r.apps.size() >= 2) b.append(", ").append(label.apply(r.apps.get(1).pkg)); }
+        return b.toString();
+    }
+    static void maybeReceipt(Context c, Insights.Report r) {
+        long day = Trial.today(); if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < 21 || P.l(c, "rcptDay", -1) == day) return; P.put(c, "rcptDay", day);
+        String t = receipt(r, p -> Usage.label(c, p)); if (t != null && mayNotify(c, "rcpt")) note(c, 7, "Today's battery", t);
+    }
+    /** One line for the top of Now. */
+    static String status(Insights.Report r) {
+        if (r.last == null) return null; List<String> p = new ArrayList<>();
+        Insights.Eta e = r.last.plug != 0 ? null : r.eta(r.last.lvl); if (e != null) p.add("~" + Ui.dur(e.h) + " left");
+        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) p.add("care " + Math.round(r.dw7.score()));
+        if (r.streak >= 2) p.add(r.streak + "-day streak");
+        if (r.anom != null && r.anom.flag) p.add("standby drain unusual");
+        if (r.last.temp != Db.NA && r.last.temp < 100) p.add("cold battery");
+        return p.isEmpty() ? null : String.join(" · ", p);
+    }
+    /** Complete days (up to 14, back from yesterday) with under 15 min below 20%, under 1 h above 90% and under 30 min above 40 C. */
+    static int streak(List<Db.S> all, Units u, long now) {
+        Calendar c = Calendar.getInstance(); c.setTimeInMillis(now); c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0); int n = 0;
+        for (int k = 0; k < 14; k++) {
+            long end = c.getTimeInMillis(); c.add(Calendar.DAY_OF_YEAR, -1); Dwell d = dwell(all, u, c.getTimeInMillis(), end);
+            if (d.hours < 12 || d.hLow >= 0.25 || d.hHigh >= 1 || d.hHot >= 0.5) break; n++;
+        }
+        return n;
+    }
+
+    // ------------------------------------------------------------------ session log
+    /** Stretches of use (screen on >= 30% of each interval, gaps under 5 min): {start, minutes, points, app}. Newest last; only 10+ min and 2+ points. */
+    static List<Object[]> sessions(List<Insights.Iv> ivs) {
+        List<Object[]> out = new ArrayList<>(); long s0 = 0, last = 0; double h = 0, drop = 0; Map<String, Long> app = new HashMap<>();
+        for (int i = 0; i <= ivs.size(); i++) {
+            Insights.Iv v = i < ivs.size() ? ivs.get(i) : null; boolean use = v != null && v.on >= 0.3 && v.dtH > 0;
+            if (use && s0 > 0 && v.s0 - last > 5 * 60000L) { flush(out, s0, h, drop, app); s0 = 0; }
+            if (use) { if (s0 == 0) { s0 = v.s0; h = 0; drop = 0; app.clear(); } h += v.dtH; drop += v.rawDrop; last = v.end; if (v.top != null) app.merge(v.top, v.topMs, Long::sum); }
+            else if (s0 > 0) { flush(out, s0, h, drop, app); s0 = 0; }
+        }
+        return out.size() > 8 ? out.subList(out.size() - 8, out.size()) : out;
+    }
+    private static void flush(List<Object[]> out, long s0, double h, double drop, Map<String, Long> app) {
+        if (h * 60 < 10 || drop < 2) return; String top = null; long m = -1; for (Map.Entry<String, Long> e : app.entrySet()) if (e.getValue() > m) { m = e.getValue(); top = e.getKey(); }
+        out.add(new Object[]{s0, h * 60, drop, top});
+    }
+
+    // ------------------------------------------------------------------ guided gauge recalibration
+    /** 0 off, 1 drain to 5% unplugged, 2 charge to 100% without unplugging. Returns the next state. */
+    static int recalStep(int st, Db.S s) {
+        if (st == 1 && s.plug == 0 && s.lvl <= 5) return 2;
+        if (st == 1 && s.plug != 0 && s.lvl >= 99.5) return 1;
+        if (st == 2 && s.plug == 0 && s.lvl > 10) return 1; // unplugged early: start the charge phase over
+        if (st == 2 && s.plug != 0 && (s.lvl >= 99.5 || s.status == 5)) return 0;
+        return st;
+    }
+    static void recal(Context c, Db.S s) {
+        int st = (int) P.l(c, "recalT", 0); if (st == 0) return; int nx = recalStep(st, s); if (nx == st) return; P.put(c, "recalT", (long) nx);
+        if (!mayNotify(c, "recal")) return;
+        if (nx == 2) note(c, 8, "Recalibration: charge now", "Battery is at " + Math.round(s.lvl) + "%. Plug in and charge to 100% without unplugging, ideally with the screen off.");
+        else if (nx == 0) note(c, 8, "Recalibration done", "Reached 100%. The percentage should now track the real charge more closely.");
+        else note(c, 8, "Recalibration: drain first", "Unplugged before 100%. Use the phone down to 5%, then charge to 100%.");
+    }
+
+    // ------------------------------------------------------------------ movement context (experimental)
+    /** Logs whether the phone is being carried (accelerometer spread over ~0.6 s) at screen-off, unplugged samples, at most every 10 min. */
+    static void motion(Context c, Db.S s) {
+        long now = s.wall; if (s.scr != 0 || s.plug != 0 || now - P.l(c, "motT", 0) < 10 * 60000L) return;
+        try {
+            android.hardware.SensorManager sm = c.getSystemService(android.hardware.SensorManager.class); android.hardware.Sensor a = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER); if (a == null) return;
+            final double[] acc = new double[3];
+            android.hardware.SensorEventListener l = new android.hardware.SensorEventListener() {
+                @Override public void onSensorChanged(android.hardware.SensorEvent e) { synchronized (acc) { double m = Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]); acc[0]++; acc[1] += m; acc[2] += m * m; } }
+                @Override public void onAccuracyChanged(android.hardware.Sensor x, int y) { }
+            };
+            P.put(c, "motT", now); sm.registerListener(l, a, android.hardware.SensorManager.SENSOR_DELAY_GAME); try { Thread.sleep(600); } finally { sm.unregisterListener(l); }
+            double n, sd; synchronized (acc) { n = acc[0]; sd = n > 1 ? Math.sqrt(Math.max(0, acc[2] / n - (acc[1] / n) * (acc[1] / n))) : 0; } if (n < 5) return;
+            String log = P.s(c, "motlog") + now + "," + (sd > 0.3 ? 1 : 0) + ";"; String[] rows = log.split(";"); if (rows.length > 400) log = String.join(";", Arrays.copyOfRange(rows, rows.length - 400, rows.length)) + ";";
+            P.put(c, "motlog", log);
+        } catch (Exception ignored) { }
+    }
+    /** {%/h while carried, %/h while still, hours carried, hours still} over screen-off intervals that contain a motion reading; null under 6 h of either. Observational. */
+    static double[] motionEffect(List<Insights.Iv> ivs, String log) {
+        List<long[]> m = new ArrayList<>(); for (String r : log.split(";")) { String[] f = r.split(","); if (f.length == 2) try { m.add(new long[]{Long.parseLong(f[0]), Long.parseLong(f[1])}); } catch (NumberFormatException ignored) { } }
+        double[] d = new double[4];
+        for (Insights.Iv v : ivs) {
+            if (!(v.on < 0.05) || v.dtH < 0.2) continue; int n = 0, mv = 0; for (long[] x : m) if (x[0] > v.s0 && x[0] <= v.end) { n++; mv += (int) x[1]; } if (n == 0) continue;
+            int k = mv * 2 > n ? 0 : 1; d[k] += v.rawDrop; d[2 + k] += v.dtH;
+        }
+        if (d[2] < 6 || d[3] < 6) return null; return new double[]{d[0] / d[2], d[1] / d[3], d[2], d[3]};
     }
 }

@@ -18,7 +18,8 @@ public class Widget extends AppWidgetProvider {
         Db.S s = Db.get(c).last(); if (s == null) return new String[]{"Batter", "Waiting for the first sample"};
         Insights.Report r = Insights.get(c); Insights.Eta e = s.plug != 0 ? null : r.eta(s.lvl);
         String main = s.plug != 0 ? String.format(Locale.US, "Charging · %.0f%%", s.lvl) : e != null ? "≈ " + Ui.dur(e.h) + " left" : String.format(Locale.US, "%.0f%%", s.lvl);
-        String sub = s.plug != 0 ? "Plugged in" : r.plan != null ? String.format(Locale.US, "≈ %.0f%% at %02d:00 · %.0f%% now", r.plan.mid, r.plan.hour, s.lvl) : String.format(Locale.US, "%.0f%% now", s.lvl);
+        java.util.List<String> L = Extras.lines(Extras.loadLive(c), Db.get(c).since(System.currentTimeMillis() - 3 * 3600000L, false), s, p -> Usage.label(c, p));
+        String sub = !L.isEmpty() ? L.get(0) : s.plug != 0 ? "Plugged in" : r.plan != null ? String.format(Locale.US, "≈ %.0f%% at %02d:00 · %.0f%% now", r.plan.mid, r.plan.hour, s.lvl) : String.format(Locale.US, "%.0f%% now", s.lvl);
         return new String[]{main, sub};
     }
 

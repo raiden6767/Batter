@@ -97,4 +97,53 @@ public class ExtrasTest {
         assertTrue(Insights.summary(r).startsWith("Battery report"));
         assertNull("still learning: no trip plan", Insights.plan2(r, 8, 1));
     }
+
+    @Test public void chargeCurveReportAndLines() {
+        List<Db.S> l = new ArrayList<>(); long t = 1_000_000_000L, el = 5_000_000L;
+        for (int i = 0; i <= 8; i++) l.add(s(t + i * 600000L, el + i * 600000L, 20 + i * 6, 1, 300, 0, 3800)); // 36 %/h over 80 min, <50 band and a bit above
+        for (int i = 0; i <= 8; i++) l.add(s(t + 6000000L + i * 600000L, el + 6000000L + i * 600000L, 70 + i * 3, 1, 300, 0, 4000)); // 18 %/h in 70-94
+        double[] c = Extras.curve(l);
+        assertEquals(36, c[0], 1); assertTrue(Double.isNaN(c[3]));
+        assertEquals(30.0 / 36 , Extras.chargeH(new double[]{36, 36, Double.NaN, Double.NaN}, 20, 50, 0), 1e-9);
+        assertEquals(1.0, Extras.chargeH(new double[]{Double.NaN, 30, Double.NaN, Double.NaN}, 50, 80, 0), 1e-9);
+        assertTrue(Double.isNaN(Extras.chargeH(Extras.noCurve(), 20, 80, 0)));
+        Db.Sess a = new Db.Sess(); a.t0 = 0; a.t1 = 3600000L; a.l0 = 20; a.l1 = 80; a.tmax = 385; a.c0 = 1_000_000; a.c1 = 2_000_000; a.src = 1;
+        List<Db.Sess> before = new ArrayList<>(); for (int i = 0; i < 4; i++) { Db.Sess b = new Db.Sess(); b.t0 = 0; b.t1 = 3600000L; b.l0 = 10; b.l1 = 100; b.src = 1; before.add(b); }
+        String rep = Extras.chargeReport(a, before, U); assertTrue(rep, rep.contains("20% → 80%") && rep.contains("Wh") && rep.contains("38.5") && rep.contains("Slower"));
+        a.l1 = 25; assertFalse(Extras.chargeReport(a, before, U).contains("Slower")); a.l1 = 21; assertNull(Extras.chargeReport(a, before, U));
+    }
+
+    @Test public void appBaselinesFireOnlyAfterHistoryAndAtThreeTimesUsual() {
+        Map<String, double[]> st = new HashMap<>();
+        for (int d = 0; d < 6; d++) assertTrue(Extras.appStep(st, Collections.singletonList(new Object[]{"a.b", 0L, 600000L, 20_000_000L}), p -> p).isEmpty());
+        List<String> out = Extras.appStep(st, Collections.singletonList(new Object[]{"a.b", 0L, 600000L, 300_000_000L}), p -> p);
+        assertEquals(1, out.size()); assertTrue(out.get(0).contains("300 MB"));
+        assertTrue(Extras.appStep(new HashMap<>(), Collections.singletonList(new Object[]{"x", 0L, 0L, 900_000_000L}), p -> p).isEmpty()); // new app: no baseline yet
+        Map<String, double[]> back = Extras.loadBase(Extras.saveBase(st)); assertEquals(st.get("a.b")[0], back.get("a.b")[0], 1e-9);
+    }
+
+    @Test public void compareSessionsRecalStatusMotion() {
+        List<double[]> days = new ArrayList<>(); long d0 = 1_700_000_000_000L;
+        days.add(new double[]{d0, 24, 3, 50}); days.add(new double[]{d0 + 86400000L, 24, 2, 30}); days.add(new double[]{d0 + 7 * 86400000L, 24, 4, 60});
+        String c = Extras.compare(days); assertTrue(c, c.contains("60% vs 50%"));
+        assertNull(Extras.compare(days.subList(0, 2)));
+        List<Insights.Iv> ivs = new ArrayList<>(); long t = d0;
+        for (int i = 0; i < 4; i++) { Insights.Iv v = iv(t, 0.25, 1, 20); v.top = "app.x"; v.topMs = 600000; ivs.add(v); t = v.end; }
+        ivs.add(iv(t + 3600000L, 0.1, 1, 20)); // under 10 min
+        List<Object[]> se = Extras.sessions(ivs); assertEquals(1, se.size()); assertEquals("app.x", se.get(0)[3]); assertEquals(60, (Double) se.get(0)[1], 1e-6);
+        Db.S x = s(1, 1, 5, 0, 300, 0, 3600);
+        assertEquals(2, Extras.recalStep(1, x)); x.plug = 1; x.lvl = 100; assertEquals(0, Extras.recalStep(2, x)); assertEquals(2, Extras.recalStep(2, s(1, 1, 60, 1, 300, 0, 3600)));
+        assertEquals(1, Extras.recalStep(2, s(1, 1, 50, 0, 300, 0, 3600))); assertEquals(0, Extras.recalStep(0, x));
+        List<Insights.Iv> sb = new ArrayList<>(); StringBuilder log = new StringBuilder(); t = d0;
+        for (int i = 0; i < 40; i++) { Insights.Iv v = iv(t, 0.5, 0, 0); v.rawDrop = (i % 2 == 0 ? 1.0 : 0.2) * 0.5; sb.add(v); log.append(v.s0 + 1000).append(',').append(i % 2 == 0 ? 1 : 0).append(';'); t = v.end; }
+        double[] m = Extras.motionEffect(sb, log.toString()); assertNotNull(m); assertEquals(1.0, m[0], 1e-6); assertEquals(0.2, m[1], 1e-6);
+        assertNull(Extras.motionEffect(sb.subList(0, 6), log.toString()));
+        assertEquals("07:30", Extras.hm(7.5)); assertEquals("23:00", Extras.hm(-1));
+    }
+
+    @Test public void alertSwitchesAndQuietHours() {
+        android.content.Context c = androidx_ctx(); assertTrue(Extras.mayNotify(c, "low")); P.put(c, "al_low", false); assertFalse(Extras.mayNotify(c, "low"));
+        P.put(c, "al_low", true); P.put(c, "quiet", true); int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY); assertEquals(!(h >= 22 || h < 7), Extras.mayNotify(c, "low"));
+    }
+    static android.content.Context androidx_ctx() { return org.robolectric.RuntimeEnvironment.getApplication(); }
 }

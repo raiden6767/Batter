@@ -61,7 +61,7 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve; int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
@@ -513,6 +513,7 @@ final class Insights {
         if (r.cp != null && r.cpRuns > 0 && r.cpTo > 0) r.cpCause = Usage.changedBetween(ctx, r.cpFrom - 12 * H, r.cpTo);
         r.dw7 = Extras.dwell(all, u, now - 7 * DAY); r.dw30 = Extras.dwell(all, u, now - 30 * DAY);
         r.days = Extras.days(r.ivs); r.types = Extras.dayTypes(r.days); r.nat = Extras.natural(r.ivs, P.s(ctx, "setlog"));
+        r.curve = Extras.curve(all); r.streak = Extras.streak(all, u, now); r.mot = Extras.motionEffect(r.ivs, P.s(ctx, "motlog"));
         r.res = resistance(all, u); r.therm = thermal(all, u);
         if (r.audit == null) r.audit = new Audit(); currentCheck(all, u, r.audit);
         double rO = r.res.n >= 5 ? r.res.mOhm / 1000 : 0.1; r.ocv = ocv(all, u, rO);
@@ -887,17 +888,19 @@ final class Insights {
         if (!P.b(ctx, "alerts", true)) return;
         Trial.remind(ctx);
         long now = System.currentTimeMillis();
+        Extras.appWatch(ctx);
+        if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 21 && P.l(ctx, "rcptDay", -1) != Trial.today()) Extras.maybeReceipt(ctx, get(ctx));
         if (now - P.l(ctx, "alertChk", 0) < 3 * H) return;
         P.put(ctx, "alertChk", now);
         Report r = get(ctx);
-        if (r.plan != null && r.last != null && r.last.plug == 0 && r.plan.hi < 10 && now - P.l(ctx, "lowT", 0) >= 20 * H) {
+        if (r.plan != null && r.last != null && r.last.plug == 0 && r.plan.hi < 10 && now - P.l(ctx, "lowT", 0) >= 20 * H && Extras.mayNotify(ctx, "low")) {
             P.put(ctx, "lowT", now);
             NotificationManager nm0 = ctx.getSystemService(NotificationManager.class);
             nm0.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));
             nm0.notify(4, new Notification.Builder(ctx, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("You may run low before your usual charge")
                     .setContentText(String.format(Locale.US, "Expect about %.0f%% by %02d:00 (%.0f–%.0f%%). Charging earlier or easing off the screen avoids it.", r.plan.mid, r.plan.hour, r.plan.lo, r.plan.hi)).setAutoCancel(true).build());
         }
-        if (r.anom == null || !r.anom.flag || now - P.l(ctx, "alertT", 0) < 12 * H) return;
+        if (r.anom == null || !r.anom.flag || now - P.l(ctx, "alertT", 0) < 12 * H || !Extras.mayNotify(ctx, "anom")) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));
         Intent i = new Intent(ctx, MainActivity.class).putExtra("tab", 3).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
