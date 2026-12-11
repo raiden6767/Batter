@@ -146,4 +146,20 @@ public class ExtrasTest {
         P.put(c, "al_low", true); P.put(c, "quiet", true); int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY); assertEquals(!(h >= 22 || h < 7), Extras.mayNotify(c, "low"));
     }
     static android.content.Context androidx_ctx() { return org.robolectric.RuntimeEnvironment.getApplication(); }
+
+    @Test public void chargersHeatTomorrowSignal() {
+        List<Db.Sess> cs = new ArrayList<>();
+        for (int i = 0; i < 3; i++) { Db.Sess a = new Db.Sess(); a.t0 = 0; a.t1 = 3600000L; a.l0 = 10; a.l1 = 70; a.src = 1; a.peak = 2_000_000; a.tmax = 400; cs.add(a); }
+        for (int i = 0; i < 2; i++) { Db.Sess a = new Db.Sess(); a.t0 = 0; a.t1 = 3 * 3600000L; a.l0 = 10; a.l1 = 70; a.src = 2; a.peak = 500_000; cs.add(a); }
+        List<Object[]> g = Extras.chargers(cs, U); assertEquals(2, g.size()); assertEquals(60.0, (Double) g.get(0)[2], 1e-9); assertTrue(((String) g.get(0)[0]).contains("Wall adapter")); assertEquals(20.0, (Double) g.get(1)[2], 1e-9);
+        StringBuilder log = new StringBuilder(); for (int i = 0; i < 8; i++) log.append(i).append(i < 5 ? ",charging;" : ",app:a.b+mobile;");
+        List<Object[]> w = Extras.heatWhy(log.toString(), p -> p); assertEquals("Charging", w.get(0)[0]); assertEquals(5, w.get(0)[1]); assertNull(Extras.heatWhy("1,charging;", p -> p));
+        List<double[]> days = new ArrayList<>(); Calendar c = Calendar.getInstance(); c.set(2024, Calendar.JANUARY, 1, 0, 0, 0); long now = c.getTimeInMillis() + 20 * 3600000L; // Monday evening; tomorrow is Tuesday
+        for (int i = -14; i < 0; i++) { c.setTimeInMillis(now + i * 86400000L); c.set(Calendar.HOUR_OF_DAY, 0); days.add(new double[]{c.getTimeInMillis(), 24, 3, c.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY ? 80 : 40}); }
+        String t = Extras.tomorrow(days, now); assertNotNull(t); assertTrue(t, t.contains("more"));
+        for (double[] d : days) d[3] = 40; assertNull(Extras.tomorrow(days, now));
+        List<Insights.Iv> ivs = new ArrayList<>(); StringBuilder sl = new StringBuilder(); long t0 = 1_700_000_000_000L;
+        for (int i = 0; i < 20; i++) { Insights.Iv v = iv(t0 + i * 3600000L, 0.5, 0, 0); v.rawDrop = (i % 2 == 0 ? 1.0 : 0.5) * 0.5; ivs.add(v); sl.append(v.s0 + 1000).append(',').append(i % 2 == 0 ? 1 : 0).append(';'); }
+        double[] sg = Extras.signalEffect(ivs, sl.toString()); assertNotNull(sg); assertEquals(1.0, sg[0], 1e-6); assertEquals(0.5, sg[1], 1e-6);
+    }
 }

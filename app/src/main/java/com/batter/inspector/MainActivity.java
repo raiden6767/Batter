@@ -187,6 +187,8 @@ public class MainActivity extends Activity {
             Ui.bar(this, c, "Runtime model", String.format(Locale.US, "%.1f / %d h observed", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
         }
         String st = Extras.status(r); if (st != null) line(card(null), st, Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
+        safe("tomorrow", () -> { String tm = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 17 ? Extras.tomorrow(r.days, System.currentTimeMillis()) : null; if (tm != null) line(card("Tomorrow"), tm, Ui.TXT); });
+        safe("leak", () -> { if (!r.leak.isEmpty()) { LinearLayout lc = card("Possible causes of the standby drain"); for (String x : r.leak) line(lc, x, Ui.TXT); small(lc, "Things that changed in the 24 h before. Timing, not proof."); } });
         safe("bedtime", () -> { String bt = Extras.bedtime(r, Calendar.getInstance()); if (bt != null) line(card("Tonight"), bt, Ui.TXT); });
         safe("night", () -> nightCard(r));
         safe("budget", () -> budgetCard(r));
@@ -392,6 +394,8 @@ public class MainActivity extends Activity {
             if (s.tmax != Db.NA) sb.append(sb.length() > 0 ? " · " : "").append(String.format(Locale.US, "max %.1f °C", s.tmax / 10.0)); if (s.hi >= 600000) sb.append(" · ").append(Ui.dur(s.hi / 3.6e6)).append(" at ≥98%");
             if (sb.length() > 0) small(c, sb.toString());
         }
+        List<Object[]> chs = Extras.chargers(Db.get(this).sessions(t1 - 90 * 86400000L, 1), u);
+        if (!chs.isEmpty()) { c = card("Your chargers"); for (Object[] o : chs) Ui.row(this, c, (String) o[0], String.format(Locale.US, "+%.0f %%/h · %d charges%s", (Double) o[2], (Integer) o[1], Double.isNaN((Double) o[3]) ? "" : String.format(Locale.US, " · %.0f °C", (Double) o[3])), Ui.TXT); small(c, "Grouped by plug type and the peak current seen, a stand-in for adapter and cable."); }
         c = card("Capacity estimate");
         if (r.cap.n >= 2 && !Double.isNaN(r.cap.med)) {
             line(c, String.format(Locale.US, "≈ %.0f mAh", r.cap.med), Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
@@ -467,6 +471,9 @@ public class MainActivity extends Activity {
     void moreCards(Insights.Report r) {
         Extras.Dwell d = r.dw7, m = r.dw30;
         String cmp = Extras.compare(r.days); if (cmp != null) line(card("Versus last week"), cmp, Ui.TXT);
+        if (r.sig != null) { LinearLayout c = card("Signal strength"); line(c, String.format(Locale.US, "Screen-off drain: %.2f %%/h on weak signal (%.0f h) vs %.2f %%/h on good signal (%.0f h).", r.sig[0], r.sig[2], r.sig[1], r.sig[3]), Ui.TXT); small(c, "Experimental and observational. Weak signal makes the radio work harder, but other things differ between those hours too."); }
+        List<Object[]> hw = Extras.heatWhy(P.s(this, "heatlog"), p -> Usage.label(this, p));
+        if (hw != null) { LinearLayout c = card("What heats your phone"); int tot = 0; for (Object[] o : hw) tot += (Integer) o[1]; for (int i = 0; i < hw.size() && i < 4; i++) Ui.row(this, c, (String) hw.get(i)[0], String.format(Locale.US, "%.0f%% of %d hot moments", 100.0 * (Integer) hw.get(i)[1] / tot, tot), Ui.TXT); small(c, "Moments at 40 °C or more, logged at most every 20 minutes."); }
         if (r.mot != null) { LinearLayout c = card("Carried vs still"); line(c, String.format(Locale.US, "Screen-off drain: %.2f %%/h while carried (%.0f h) vs %.2f %%/h while still (%.0f h).", r.mot[0], r.mot[2], r.mot[1], r.mot[3]), Ui.TXT); small(c, "Experimental: the phone checks movement for under a second at some screen-off samples. A pattern, not proof."); }
         if (d != null && !Double.isNaN(d.score())) {
             LinearLayout c = card("Battery care"); line(c, String.format(Locale.US, "%.0f / 100 this week", d.score()), Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
@@ -700,7 +707,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.20");
+        small(this.card(null), "Batter 2.21");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

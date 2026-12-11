@@ -84,7 +84,7 @@ final class Collector {
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
             try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
             try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
-            try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); Extras.recal(ctx, s); Extras.motion(ctx, s); if (prev != null && prev.plug != 0 && s.plug == 0) Extras.onUnplug(ctx); } catch (Exception ignored) { }
+            try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); Extras.recal(ctx, s); Extras.motion(ctx, s); Extras.logHeat(ctx, s); Extras.signal(ctx, s); if (prev != null && prev.plug != 0 && s.plug == 0) Extras.onUnplug(ctx); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);

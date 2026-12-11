@@ -61,7 +61,7 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve; int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve, sig; List<String> leak = new ArrayList<>(); int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         Eta eta(double level) {
@@ -513,7 +513,8 @@ final class Insights {
         if (r.cp != null && r.cpRuns > 0 && r.cpTo > 0) r.cpCause = Usage.changedBetween(ctx, r.cpFrom - 12 * H, r.cpTo);
         r.dw7 = Extras.dwell(all, u, now - 7 * DAY); r.dw30 = Extras.dwell(all, u, now - 30 * DAY);
         r.days = Extras.days(r.ivs); r.types = Extras.dayTypes(r.days); r.nat = Extras.natural(r.ivs, P.s(ctx, "setlog"));
-        r.curve = Extras.curve(all); r.streak = Extras.streak(all, u, now); r.mot = Extras.motionEffect(r.ivs, P.s(ctx, "motlog"));
+        r.curve = Extras.curve(all); r.streak = Extras.streak(all, u, now); r.mot = Extras.motionEffect(r.ivs, P.s(ctx, "motlog")); r.sig = Extras.signalEffect(r.ivs, P.s(ctx, "siglog"));
+        if (r.anom != null && r.anom.flag && r.anom.run != null) r.leak = Extras.leakHints(ctx, r.anom.run);
         r.res = resistance(all, u); r.therm = thermal(all, u);
         if (r.audit == null) r.audit = new Audit(); currentCheck(all, u, r.audit);
         double rO = r.res.n >= 5 ? r.res.mOhm / 1000 : 0.1; r.ocv = ocv(all, u, rO);

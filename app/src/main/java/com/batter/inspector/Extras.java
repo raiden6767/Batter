@@ -403,14 +403,88 @@ final class Extras {
             P.put(c, "motlog", log);
         } catch (Exception ignored) { }
     }
+    static double[] signalEffect(List<Insights.Iv> ivs, String log) { return split(ivs, log, 4); }
     /** {%/h while carried, %/h while still, hours carried, hours still} over screen-off intervals that contain a motion reading; null under 6 h of either. Observational. */
-    static double[] motionEffect(List<Insights.Iv> ivs, String log) {
+    static double[] motionEffect(List<Insights.Iv> ivs, String log) { return split(ivs, log, 6); }
+    /** Same split for any 0/1 log (1 = carried, or weak signal): {%/h with 1, %/h with 0, hours with 1, hours with 0}, null under minH of either. */
+    static double[] split(List<Insights.Iv> ivs, String log, double minH) {
         List<long[]> m = new ArrayList<>(); for (String r : log.split(";")) { String[] f = r.split(","); if (f.length == 2) try { m.add(new long[]{Long.parseLong(f[0]), Long.parseLong(f[1])}); } catch (NumberFormatException ignored) { } }
         double[] d = new double[4];
         for (Insights.Iv v : ivs) {
             if (!(v.on < 0.05) || v.dtH < 0.2) continue; int n = 0, mv = 0; for (long[] x : m) if (x[0] > v.s0 && x[0] <= v.end) { n++; mv += (int) x[1]; } if (n == 0) continue;
             int k = mv * 2 > n ? 0 : 1; d[k] += v.rawDrop; d[2 + k] += v.dtH;
         }
-        if (d[2] < 6 || d[3] < 6) return null; return new double[]{d[0] / d[2], d[1] / d[3], d[2], d[3]};
+        if (d[2] < minH || d[3] < minH) return null; return new double[]{d[0] / d[2], d[1] / d[3], d[2], d[3]};
+    }
+
+    // ------------------------------------------------------------------ charger scoreboard
+    /** Sessions grouped by plug type and peak-current bucket (a proxy for adapter+cable): {label, sessions, median %/h, median max °C (NaN if none)}. Groups with 2+ qualifying charges, fastest first. */
+    static List<Object[]> chargers(List<Db.Sess> cs, Units u) {
+        Map<String, List<double[]>> g = new TreeMap<>(); Map<String, String> lab = new HashMap<>();
+        for (Db.Sess s : cs) {
+            double h = (s.t1 - s.t0) / (double) H, rise = s.l1 - s.l0; if (h < 0.17 || rise < 15 || s.peak == Db.NA) continue;
+            double a = Math.abs(s.peak * u.sgn / u.curDiv) / 1000; double b = Math.max(0.5, Math.round(a * 2) / 2.0); String k = s.src + "|" + b;
+            lab.put(k, (s.src == 4 ? "Wireless" : s.src == 2 ? "USB port" : s.src == 1 ? "Wall adapter" : "Charger") + String.format(Locale.US, " · up to ~%.1f A", b));
+            List<double[]> l = g.get(k); if (l == null) { l = new ArrayList<>(); g.put(k, l); } l.add(new double[]{rise / h, s.tmax == Db.NA ? Double.NaN : s.tmax / 10.0});
+        }
+        List<Object[]> out = new ArrayList<>();
+        for (Map.Entry<String, List<double[]>> e : g.entrySet()) {
+            if (e.getValue().size() < 2) continue; double[] r = new double[e.getValue().size()]; List<Double> t = new ArrayList<>();
+            for (int i = 0; i < r.length; i++) { r[i] = e.getValue().get(i)[0]; if (!Double.isNaN(e.getValue().get(i)[1])) t.add(e.getValue().get(i)[1]); }
+            Arrays.sort(r); Collections.sort(t); out.add(new Object[]{lab.get(e.getKey()), r.length, r[r.length / 2], t.isEmpty() ? Double.NaN : t.get(t.size() / 2)});
+        }
+        out.sort((a, b) -> Double.compare((Double) b[2], (Double) a[2])); return out;
+    }
+
+    // ------------------------------------------------------------------ what heats the phone
+    /** Logs a row when the battery is at 40 C or more (at most one per 20 min): wall, context. Cheap; reads only the sample. */
+    static void logHeat(Context c, Db.S s) {
+        if (s.temp == Db.NA || s.temp < 400 || s.wall - P.l(c, "heatT", 0) < 20 * 60000L) return; P.put(c, "heatT", s.wall);
+        String ctx = s.plug != 0 ? "charging" : s.scr == 1 ? (s.top != null && s.top.indexOf(',') < 0 && s.top.indexOf(';') < 0 ? "app:" + s.top : "screen on") : "screen off";
+        if (s.net == 2 && s.plug == 0) ctx += "+mobile";
+        String[] rows = (P.s(c, "heatlog") + s.wall + "," + ctx + ";").split(";"); if (rows.length > 200) rows = Arrays.copyOfRange(rows, rows.length - 200, rows.length);
+        P.put(c, "heatlog", String.join(";", rows) + ";");
+    }
+    /** Share of hot moments by context, biggest first: {label, count}. Null under 6 events. */
+    static List<Object[]> heatWhy(String log, java.util.function.Function<String, String> label) {
+        Map<String, Integer> m = new HashMap<>(); int n = 0;
+        for (String r : log.split(";")) { String[] f = r.split(","); if (f.length != 2) continue; String k = f[1]; boolean mob = k.endsWith("+mobile"); if (mob) k = k.substring(0, k.length() - 7);
+            k = k.startsWith("app:") ? "Using " + label.apply(k.substring(4)) : k.equals("charging") ? "Charging" : k.equals("screen on") ? "Screen on" : "Idle, screen off"; if (mob) k += " on mobile data"; m.merge(k, 1, Integer::sum); n++; }
+        if (n < 6) return null; List<Object[]> out = new ArrayList<>(); for (Map.Entry<String, Integer> e : m.entrySet()) out.add(new Object[]{e.getKey(), e.getValue()});
+        out.sort((a, b) -> (Integer) b[1] - (Integer) a[1]); return out;
+    }
+
+    // ------------------------------------------------------------------ tomorrow
+    /** Compares the usual drain on tomorrow's weekday with the all-days average (needs 2+ of that weekday and 7+ days). Null unless it differs by 20%+. */
+    static String tomorrow(List<double[]> days, long now) {
+        if (days.size() < 7) return null; Calendar c = Calendar.getInstance(); c.setTimeInMillis(now); c.add(Calendar.DAY_OF_YEAR, 1); int dow = c.get(Calendar.DAY_OF_WEEK);
+        double all = 0, wd = 0; int nw = 0;
+        for (double[] d : days) { double x = d[3] * 24 / d[1]; all += x; c.setTimeInMillis((long) d[0] + 12 * H); if (c.get(Calendar.DAY_OF_WEEK) == dow) { wd += x; nw++; } }
+        all /= days.size(); if (nw < 2) return null; wd /= nw; if (Math.abs(wd / all - 1) < 0.2) return null;
+        c.setTimeInMillis(now + DAY);
+        return String.format(Locale.US, "%s usually uses about %.0f%% for you, %s than your average day (%.0f%%). %s", new java.text.SimpleDateFormat("EEEE", Locale.getDefault()).format(c.getTime()), wd, wd > all ? "more" : "less", all,
+                wd > all ? "Consider charging a little more tonight." : "An easy day for the battery.");
+    }
+
+    // ------------------------------------------------------------------ standby leak finder
+    /** Possible causes of an unusual standby run: apps installed/updated and tracked settings changed in the 24 h before it ended. */
+    static List<String> leakHints(Context c, Insights.Run run) {
+        List<String> out = new ArrayList<>(); long from = run.s0 - 24 * H;
+        for (String s : Usage.changedBetween(c, from, run.end)) out.add(s);
+        for (String r : P.s(c, "setlog").split(";")) { String[] f = r.split(","); try { if (f.length == 3 && Long.parseLong(f[0]) >= from && Long.parseLong(f[0]) <= run.end) out.add("Setting changed: " + f[1] + " → " + f[2]); } catch (NumberFormatException ignored) { } }
+        return out.size() > 5 ? out.subList(0, 5) : out;
+    }
+
+    // ------------------------------------------------------------------ signal strength (experimental)
+    /** Logs weak (1) or fine (0) signal for the active network at unplugged samples, at most every 10 min. Uses only the connectivity capabilities, so no extra permission; many phones report nothing for mobile. */
+    static void signal(Context c, Db.S s) {
+        if (s.plug != 0 || (s.net != 1 && s.net != 2) || android.os.Build.VERSION.SDK_INT < 29 || s.wall - P.l(c, "sigT", 0) < 10 * 60000L) return;
+        try {
+            android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class); android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            int dbm = nc == null ? Integer.MIN_VALUE : nc.getSignalStrength(); if (dbm == Integer.MIN_VALUE || dbm >= 0 || dbm < -140) return;
+            P.put(c, "sigT", s.wall); int weak = dbm < (s.net == 1 ? -75 : -105) ? 1 : 0;
+            String[] rows = (P.s(c, "siglog") + s.wall + "," + weak + ";").split(";"); if (rows.length > 400) rows = Arrays.copyOfRange(rows, rows.length - 400, rows.length);
+            P.put(c, "siglog", String.join(";", rows) + ";");
+        } catch (Exception ignored) { }
     }
 }
