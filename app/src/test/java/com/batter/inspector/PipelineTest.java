@@ -123,6 +123,19 @@ public class PipelineTest {
         assertTrue("boot range", r.boot.length >= 20);
     }
 
+    @Test public void forecastRecordLearnsAndNightReportFindsTheNight() {
+        long now = now8am(); Insights.Report r = Insights.analyze(now, history(now, false, true), U, 0);
+        Insights.Backtest b = r.back; assertNotNull(b); assertTrue("scored " + b.log.size(), b.log.size() >= 10);
+        for (double[] x : b.log) assertTrue(x[1] > 0 && x[2] > 0);
+        assertTrue("bias stays bounded " + b.learnB, Math.abs(b.learnB) <= 0.6);
+        assertTrue("coverage " + b.cover, Double.isNaN(b.cover) || b.cover >= 0.5);
+        assertNotNull("night found", r.night); assertTrue(r.night.hours >= 4 && r.night.rate >= 0);
+        Insights.Run x = new Insights.Run(); Calendar c = Calendar.getInstance(); c.setTimeInMillis(now); c.set(Calendar.HOUR_OF_DAY, 0);
+        x.s0 = c.getTimeInMillis(); x.end = x.s0 + 6 * 3600000L; x.dtH = 6; x.drop = 3; x.rate = 0.5;
+        Insights.Night n = Insights.night(java.util.Collections.singletonList(x), x.end + 3600000L); assertNotNull(n); assertEquals(0.5, n.rate, 1e-9);
+        assertNull(Insights.night(java.util.Collections.singletonList(x), x.end + 30 * 3600000L));
+    }
+
     static Db.S samp(long wall, long el, double lvl, int plug, double mA, double volt, int temp, int mode) {
         Db.S s = new Db.S(); s.wall = wall; s.el = el; s.boot = 1; s.lvl = lvl; s.plug = plug; s.status = plug != 0 ? 2 : 3; s.cur = Math.round(mA * 1000); s.volt = Math.round(volt); s.temp = temp; s.mode = mode; s.scr = 0; return s;
     }

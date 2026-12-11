@@ -186,6 +186,7 @@ public class MainActivity extends Activity {
             line(c, "Personal estimates and alerts switch on once there is enough data.", Ui.TXT);
             Ui.bar(this, c, "Runtime model", String.format(Locale.US, "%.1f / %d h observed", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
         }
+        safe("night", () -> nightCard(r));
         if (r.plan != null) {
             LinearLayout c = card("Plan ahead");
             line(c, String.format(Locale.US, "≈ %.0f%% when you usually plug in (%02d:00), between %.0f%% and %.0f%%", r.plan.mid, r.plan.hour, r.plan.lo, r.plan.hi), Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
@@ -349,7 +350,7 @@ public class MainActivity extends Activity {
                 if (i > 0) { Db.S p = ss.get(i - 1); brk[i] = s.boot != p.boot || s.wall - p.wall > 3 * 3600000L; if (p.plug != 0 && !brk[i]) sh.add(new long[]{p.wall, s.wall}); }
             }
             long[] sa = new long[sh.size()], sb = new long[sh.size()]; for (int i = 0; i < sa.length; i++) { sa[i] = sh.get(i)[0]; sb[i] = sh.get(i)[1]; }
-            Ui.Chart ch = new Ui.Chart(this); ch.set(t0, t1, t, y, brk, sa, sb); c.addView(ch, Ui.lp(this, -1, Ui.dp(this, 190), 8));
+            Ui.Chart ch = new Ui.Chart(this); ch.set(t0, t1, t, y, brk, sa, sb); c.addView(ch, Ui.lp(this, -1, Ui.dp(this, 340), 8));
         }
         c = card("Drain rate");
         Analytics.Fit f = r.fit; double mx = Math.max(1, Math.max(Double.isNaN(f.on) ? 0 : f.on, Double.isNaN(f.off) ? 0 : f.off));
@@ -403,23 +404,45 @@ public class MainActivity extends Activity {
         final LinearLayout list = card(null); line(list, "Loading…", Ui.DIM);
         bg(() -> Usage.top24h(this, 30), l -> {
             list.removeAllViews(); if (l.isEmpty()) { line(list, "No app usage recorded yet.", Ui.DIM); return; }
-            long max = 1; for (Object[] x : l) max = Math.max(max, Math.max((Long) x[1], (Long) x[2]));
+            long max = 1, maxN = 1; for (Object[] x : l) { max = Math.max(max, Math.max((Long) x[1], (Long) x[2])); maxN = Math.max(maxN, (Long) x[3]); }
             for (Object[] x : l) {
-                final String pkg = (String) x[0]; long fg = (Long) x[1], bgd = (Long) x[2];
+                final String pkg = (String) x[0]; long fg = (Long) x[1], bgd = (Long) x[2], net = (Long) x[3];
                 LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
                 box.addView(Ui.tv(this, Usage.label(this, pkg), 15, Ui.TXT, true));
                 thinBar(box, "In front", fg, max, Ui.ACC); if (Build.VERSION.SDK_INT >= 29) thinBar(box, "Background", bgd, max, Ui.BLUE);
+                thinBar(box, "Data, unseen", net, maxN, Ui.WARN, net < 1_000_000 ? "–" : net >= 1_000_000_000L ? String.format(Locale.US, "%.1f GB", net / 1e9) : net / 1_000_000 + " MB");
                 box.setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); list.addView(box);
             }
         });
     }
-    void thinBar(LinearLayout c, String label, long ms, long max, int col) {
+    void forecastCard(Insights.Report r) {
+        Insights.Backtest b = r.back; if (b == null || b.log.size() < 5) return;
+        LinearLayout c = card("Forecast record");
+        int n = b.log.size(); double abs = 0; for (double[] x : b.log) abs += Math.abs(x[2] - x[1]) / Math.max(0.1, x[1]) / n;
+        line(c, String.format(Locale.US, "%d forecasts of \"time to lose 15%%\" checked against what happened. Typical miss: %.0f%%.", n, abs * 100), Ui.TXT);
+        if (!Double.isNaN(b.cover)) line(c, String.format(Locale.US, "The stated range held the real answer %.0f%% of the time (aimed at 80%%).", b.cover * 100), Ui.TXT);
+        if (!Double.isNaN(b.errEarly) && n >= 12) line(c, String.format(Locale.US, "Miss size: %.0f%% in the first half, %.0f%% in the second. %s", b.errEarly * 100, b.errLate * 100, b.errLate < b.errEarly ? "It is learning from its own misses." : "No improvement yet."), Ui.TXT);
+        if (Math.abs(b.learnB) >= 0.03) line(c, String.format(Locale.US, "Current self-correction: forecasts nudged %+.0f%%.", b.learnB * 100), Ui.TXT);
+        java.text.DateFormat f = new java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault());
+        for (int i = n - 1; i >= Math.max(0, n - 5); i--) { double[] x = b.log.get(i); Ui.row(this, c, f.format(new java.util.Date((long) x[0])), String.format(Locale.US, "said %s, was %s %s", Ui.dur(x[1]), Ui.dur(x[2]), x[3] == 1 ? "✓" : ""), Ui.TXT); }
+    }
+    void nightCard(Insights.Report r) {
+        Insights.Night n = r.night; if (n == null) return;
+        LinearLayout c = card("Last night");
+        line(c, String.format(Locale.US, "Screen off for %s: lost %.0f%% (%.2f %%/h).", Ui.dur(n.hours), n.drop, n.rate), Ui.TXT);
+        if (!Double.isNaN(n.usual)) {
+            double d = n.rate / Math.max(0.05, n.usual);
+            line(c, String.format(Locale.US, "Your usual night is %.2f %%/h. %s", n.usual, d > 1.5 ? "Higher than usual, so something ran overnight." : d < 0.67 ? "Quieter than usual." : "A normal night."), d > 1.5 ? Ui.WARN : Ui.TXT);
+        }
+    }
+    void thinBar(LinearLayout c, String label, long ms, long max, int col) { thinBar(c, label, ms, max, col, ms < 60000 ? "–" : ms >= 3600000 ? ms / 3600000 + " h " + (ms / 60000 % 60) + " min" : ms / 60000 + " min"); }
+    void thinBar(LinearLayout c, String label, long ms, long max, int col, String text) {
         LinearLayout r = new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL);
         r.addView(Ui.tv(this, label, 11, Ui.DIM, false), new LinearLayout.LayoutParams(Ui.dp(this, 70), -2));
         LinearLayout track = new LinearLayout(this); track.setBackground(Ui.round(Ui.CHIP, 4, this)); float f = (float) Math.min(1, ms / (double) max);
         View fill = new View(this); fill.setBackground(Ui.round(col, 4, this)); track.addView(fill, new LinearLayout.LayoutParams(0, -1, Math.max(0.001f, f))); track.addView(new View(this), new LinearLayout.LayoutParams(0, -1, Math.max(0.001f, 1 - f)));
         r.addView(track, new LinearLayout.LayoutParams(0, Ui.dp(this, 7), 1f));
-        TextView t = Ui.tv(this, ms < 60000 ? "–" : ms >= 3600000 ? ms / 3600000 + " h " + (ms / 60000 % 60) + " min" : ms / 60000 + " min", 11, Ui.DIM, false); t.setGravity(Gravity.END); r.addView(t, new LinearLayout.LayoutParams(Ui.dp(this, 70), -2));
+        TextView t = Ui.tv(this, text, 11, Ui.DIM, false); t.setGravity(Gravity.END); r.addView(t, new LinearLayout.LayoutParams(Ui.dp(this, 70), -2));
         c.addView(r, Ui.lp(this, -1, -2, 5));
     }
 
@@ -434,10 +457,12 @@ public class MainActivity extends Activity {
             LinearLayout c = card("Status"); boolean any = false;
             if (r.anom != null && r.anom.state != null) { line(c, r.anom.state, r.anom.flag ? Ui.WARN : Ui.TXT); any = true; }
             if (r.postUpdate != null) { line(c, r.postUpdate, Ui.TXT); any = true; }
-            if (r.cp != null && r.cpRuns > 0) { line(c, String.format(Locale.US, "Your standby drain probably changed from %.2f to %.2f %%/h about %d runs ago.", r.cpBefore, r.cpAfter, r.cpRuns), Ui.WARN); any = true; }
+            if (r.cp != null && r.cpRuns > 0) { line(c, String.format(Locale.US, "Your standby drain probably changed from %.2f to %.2f %%/h about %d runs ago.", r.cpBefore, r.cpAfter, r.cpRuns), Ui.WARN); any = true;
+                if (!r.cpCause.isEmpty()) { line(c, "Around then: " + android.text.TextUtils.join(", ", r.cpCause) + ". That's a lead, not proof. A Batter experiment can test it.", Ui.TXT); } }
             if (r.back != null) { line(c, String.format(Locale.US, "Forecasts have been off by about %.1f battery points over the last %d windows.", r.back.mae3, r.back.n), Ui.TXT); any = true; }
             if (!any) line(c, "Nothing unusual. Insights fill in as Batter learns.", Ui.TXT);
         });
+        safe("forecasts", () -> forecastCard(r));
         safe("what-if", () -> whatIfCard(r));
         safe("health", () -> healthCard(r));
         safe("context", () -> contextCard(r));
@@ -558,7 +583,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.9");
+        small(this.card(null), "Batter 2.11");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
