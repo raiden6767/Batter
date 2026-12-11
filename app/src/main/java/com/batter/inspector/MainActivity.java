@@ -187,6 +187,8 @@ public class MainActivity extends Activity {
             Ui.bar(this, c, "Runtime model", String.format(Locale.US, "%.1f / %d h observed", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
         }
         String st = Extras.status(r); if (st != null) line(card(null), st, Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
+        safe("makeit", () -> makeItCard(r));
+        safe("shifts", () -> { if (!r.shifts.isEmpty()) { LinearLayout sc = card("Something changed"); for (String x : r.shifts) line(sc, x, Ui.WARN); small(sc, "Found by a change-point test on your own history."); } });
         safe("tomorrow", () -> { String tm = Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 17 ? Extras.tomorrow(r.days, System.currentTimeMillis()) : null; if (tm != null) line(card("Tomorrow"), tm, Ui.TXT); });
         safe("leak", () -> { if (!r.leak.isEmpty()) { LinearLayout lc = card("Possible causes of the standby drain"); for (String x : r.leak) line(lc, x, Ui.TXT); small(lc, "Things that changed in the 24 h before. Timing, not proof."); } });
         safe("bedtime", () -> { String bt = Extras.bedtime(r, Calendar.getInstance()); if (bt != null) line(card("Tonight"), bt, Ui.TXT); });
@@ -520,6 +522,17 @@ public class MainActivity extends Activity {
         LinearLayout c = card("Battery report"); line(c, "A plain-text summary of capacity, wear and heat, for example to show a buyer.", Ui.TXT);
         Ui.btnIn(this, c, "Share report", () -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Insights.summary(r)), "Share battery report")));
     }
+    /** Three quick targets (a few hours ahead): expected level, the chance of staying above 10%, and the screen cut needed when short. */
+    void makeItCard(Insights.Report r) {
+        if (r.last == null || r.last.plug != 0 || P.l(this, "budgetH", -1) >= 0) return; Calendar c0 = Calendar.getInstance(); double nowH = c0.get(Calendar.HOUR_OF_DAY) + c0.get(Calendar.MINUTE) / 60.0;
+        LinearLayout c = null; double perMin = (r.fit.on - r.fit.off) / 60;
+        for (int add : new int[]{3, 6, 10}) {
+            int tgt = (int) Math.ceil(nowH) + add; double dh = tgt - nowH; Insights.Plan p = Insights.plan2(r, dh, 1); if (p == null) return; if (c == null) c = card("Can I make it?");
+            double ch = r.chance(dh); String chs = Double.isNaN(ch) ? "" : String.format(Locale.US, " · %.0f%% chance of staying above 10%%", 100 * ch);
+            String cut = p.mid < 10 && perMin > 0.01 ? String.format(Locale.US, " · cut ~%.0f min of screen", Math.ceil((10 - p.mid) / perMin)) : "";
+            Ui.row(this, c, String.format(Locale.US, "Until %02d:00", tgt % 24), String.format(Locale.US, "≈ %.0f%%%s%s", p.mid, chs, cut), p.mid < 10 ? Ui.WARN : p.lo < 10 ? Ui.TXT : Ui.ACC);
+        }
+    }
     void tripCard(Insights.Report r) {
         if (r.last == null || r.last.plug != 0) return;
         final int[] hs = {4, 8, 12, 16, 24}; final long ti = P.l(this, "tripH", 1), tu = P.l(this, "tripU", 1); final String[] un = {"light", "normal", "heavy"}; final double[] sc = {0.6, 1, 1.5};
@@ -707,7 +720,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.21");
+        small(this.card(null), "Batter 2.22");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

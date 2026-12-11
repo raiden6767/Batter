@@ -14,13 +14,21 @@ final class Insights {
     static final int A_NONE = 0, A_APP = 1, A_USAGE = 2, A_OPT = 3;
 
     /** One discharge interval between two non-diagnostic samples; drop in percentage points of full charge. */
-    static final class Iv { long s0, end; double dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN, mob = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
+    static final class Iv { long s0, end; double lvl = Double.NaN, tmp = Double.NaN, dtH, drop, rawDrop, var = 1.0 / 6, w = 1, on, rateOn = Double.NaN, br = Double.NaN, mob = Double.NaN; int hour, wk; String top; long topMs; Map<String, Long> apps; }
     static final class Run { long s0, end; double dtH, drop, rate; }
     /** Last night's screen-off stretch against the user's usual nights. */
     static final class Night { long s0, end; double hours, drop, rate, usual = Double.NaN; int n; }
     static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
     /** Rolling-origin evaluation. mae[0..3] = flat rate / on-off split / + hour profile / + weekday profile. q = conformal 80% relative-error bound; cover = coverage of that bound on the held-out newest 30%. */
-    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN, learnB, errEarly = Double.NaN, errLate = Double.NaN, alpha = 0.2; int nTest, nT; List<double[]> log = new ArrayList<>(); }
+    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN, learnB, errEarly = Double.NaN, errLate = Double.NaN, alpha = 0.2, h0; int nTest, nT; List<double[]> log = new ArrayList<>();
+        /** Band scale for a forecast of h hours: relative error grows with horizon (calibrated on ~h0-hour forecasts). */
+        double hs(double h) { return h0 > 0 ? Math.max(0.7, Math.min(2, Math.sqrt(h / h0))) : 1; }
+        /** Recency-weighted share of past errors under which a forecast of predH hours would still reach needH. NaN under 10 scored forecasts. */
+        double prob(double predH, double needH) {
+            int n = log.size(); if (nT < 10 || n < 10) return Double.NaN; double s = 0, z = 0, sc = hs(predH);
+            for (int k = 0; k < n; k++) { double[] g = log.get(k); double er = (g[2] - g[1]) / g[1] * sc, w = Math.pow(0.5, (n - 1 - k) / 25.0); z += w; if (predH * (1 + er) >= needH) s += w; }
+            return s / z;
+        } }
     static final class Net { boolean ok; String why; double offExtra, offLo, offHi, onExtra, onLo, onHi, mobileShare; }
     static final class Charger { int src, n; double refW, recentW, dropPct; boolean flag; }
     static final class Bright { boolean ok; String why; double slope, lo, hi, med, sd, hoursOn, savePerH; }
@@ -61,9 +69,11 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve, sig; List<String> leak = new ArrayList<>(); int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve, sig, lf = {1, 1, 1, 1}; double cold = Double.NaN; List<String> shifts = new ArrayList<>(); List<String> leak = new ArrayList<>(); int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
+        /** Chance (0-1) of still being above 10% after needH hours, from this phone's own forecast errors; NaN while it has too few. */
+        double chance(double needH) { if (last == null || last.lvl <= 10 || back == null) return Double.NaN; Eta e = eta(last.lvl - 10); return e == null ? Double.NaN : back.prob(e.h, needH); }
         Eta eta(double level) {
             if (Double.isNaN(fit.on) || Double.isNaN(fit.off)) return null;
             Calendar c = Calendar.getInstance(); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
@@ -71,7 +81,7 @@ final class Insights {
             if (hours < learnNeed) { e.basis = "typical"; e.conf = "low"; e.lo = Math.min(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 1.4)); e.hi = Math.max(e.h, Analytics.runtime(level, fit.on, fit.off, fw, fallbackOn, dow, hr, mi, 0.7)); return e; }
             e.basis = "bootstrap"; boolean conf = back != null && !Double.isNaN(back.qHi) && back.nT >= 10;
             if (conf) { // split-conformal band on hours-to-empty, calibrated on this phone's own past time-to-drain forecasts (signed, so skew is kept)
-                e.basis = "conformal"; e.lo = e.h * (1 + Math.max(back.qLo, -0.6)); e.hi = e.h * (1 + Math.min(back.qHi, 1.5));
+                e.basis = "conformal"; double hs = back.hs(e.h); e.lo = e.h * (1 + Math.max(back.qLo * hs, -0.6)); e.hi = e.h * (1 + Math.min(back.qHi * hs, 1.5));
             } else if (boot.length >= 20) { // 10th..90th percentile of runtimes over day-block bootstrap fits
                 double[] t = new double[boot.length];
                 for (int i = 0; i < t.length; i++) t[i] = Analytics.runtime(level, boot[i][0], boot[i][1], fw, fallbackOn, dow, hr, mi, 1);
@@ -152,7 +162,7 @@ final class Insights {
                 double drop = sOk ? sm[0][ai] - sm[0][bi] : fine(an, cap, u) - fine(b, cap, u), var = sOk ? sm[1][ai] + sm[1][bi] : 2.0 / 12;
                 if (raw >= 0 && drop > -0.5 && drop / dtH <= 80) {
                     drop = Math.max(0, drop);
-                    Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.dtH = dtH; v.drop = drop; v.rawDrop = raw; v.var = var;
+                    Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.lvl = an.lvl; if (an.temp != Db.NA && b.temp != Db.NA) v.tmp = (an.temp + b.temp) / 20.0; v.dtH = dtH; v.drop = drop; v.rawDrop = raw; v.var = var;
                     v.on = onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0;
                     // weight = 1/Var(drop): quantisation variance + model-misfit variance from the *expected* drop. (Using the observed drop would bias rates downward.)
                     double expd = prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off) ? 0 : dtH * (v.on * prior.on + (1 - v.on) * prior.off);
@@ -232,6 +242,7 @@ final class Insights {
             }
         }
         r.night = night(r.runs, now);
+        r.lf = Extras.levelFactors(r.ivs, r.fit); r.cold = Extras.coldFactor(r.ivs, r.fit); Analytics.LF = r.lf;
         r.back = backtest(r.ivs, 3); if (r.back != null) timeCalib(r.ivs, r.back);
         r.apps = appRates(r.ivs, now, r.fit.on);
         return r;
@@ -371,7 +382,8 @@ final class Insights {
             al = Math.max(0.02, Math.min(0.6, al + 0.05 * (0.2 - (in ? 0 : 1))));
         }
         out.alpha = al; double t = Math.max(0.01, Math.min(0.45, al / 2));
-        out.qHi = Analytics.conformal(e, t); out.qLo = -Analytics.conformal(neg, t);
+        double[] w = new double[n]; for (int k = 0; k < n; k++) w[k] = Math.pow(0.5, (n - 1 - k) / 25.0); // recent forecasts count more
+        out.qHi = Analytics.wquantile(e, w, 1 - t); out.qLo = -Analytics.wquantile(neg, w, 1 - t); double[] acts = new double[n]; for (int k = 0; k < n; k++) acts[k] = out.log.get(k)[2]; out.h0 = Analytics.median(acts);
         out.nTest = tested; if (tested >= 3) out.cover = hit / (double) tested;
         int h = n / 2; double a = 0, c2 = 0; for (int k = 0; k < h; k++) a += Math.abs(e[k]) / h; for (int k = h; k < n; k++) c2 += Math.abs(e[k]) / (n - h);
         out.errEarly = a; out.errLate = c2;
@@ -544,6 +556,7 @@ final class Insights {
             if (Math.abs(dl) < 25 || Double.isNaN(c0) || Double.isNaN(c1) || (s.tmax != Db.NA && s.tmax > 450)) continue;
             double est = (c1 - c0) / dl * 100; if (est > 800 && est < 12000) ce.add(est);
         }
+        { String sh = Extras.shift(arr(ce), "Estimated capacity", "mAh"); if (sh != null) r.shifts.add(sh); List<Double> cr = new ArrayList<>(); for (Db.Sess s2 : db.sessions(now - 90 * DAY, 1)) { double hh = (s2.t1 - s2.t0) / (double) H, rs = s2.l1 - s2.l0; if (hh >= 0.17 && rs >= 15) cr.add(rs / hh); } sh = Extras.shift(arr(cr), "Charging speed", "%/h"); if (sh != null) r.shifts.add(sh); }
         if (ce.size() > 20) ce = ce.subList(ce.size() - 20, ce.size());
         r.cap = Analytics.capacity(arr(ce)); r.rated = ratedCapacity(ctx);
         List<Double> tx = new ArrayList<>(), ty = new ArrayList<>();
@@ -893,7 +906,7 @@ final class Insights {
         if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 21 && P.l(ctx, "rcptDay", -1) != Trial.today()) Extras.maybeReceipt(ctx, get(ctx));
         if (now - P.l(ctx, "alertChk", 0) < 3 * H) return;
         P.put(ctx, "alertChk", now);
-        Report r = get(ctx);
+        Report r = get(ctx); Extras.capMilestone(ctx, r); Extras.healthCheck(ctx);
         if (r.plan != null && r.last != null && r.last.plug == 0 && r.plan.hi < 10 && now - P.l(ctx, "lowT", 0) >= 20 * H && Extras.mayNotify(ctx, "low")) {
             P.put(ctx, "lowT", now);
             NotificationManager nm0 = ctx.getSystemService(NotificationManager.class);

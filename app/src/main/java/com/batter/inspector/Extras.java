@@ -144,7 +144,7 @@ final class Extras {
 
     // ------------------------------------------------------------------ live notification state
     /** What the notification needs from the analysis, saved after each analysis so the sampler never has to run one. */
-    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(); boolean ok; }
+    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(), lf = {1, 1, 1, 1}; double cold = Double.NaN; boolean ok; }
 
     static void saveLive(Context c, Insights.Report r) {
         StringBuilder b = new StringBuilder();
@@ -155,6 +155,7 @@ final class Extras {
         b.append('|'); boolean first = true;
         for (Insights.AppA a : r.apps) if (a.rate >= 1 && a.pkg.indexOf('=') < 0 && a.pkg.indexOf(',') < 0) { b.append(first ? "" : ",").append(a.pkg).append('=').append(a.rate); first = false; }
         b.append('|'); for (int k = 0; k < 4; k++) b.append(r.curve == null ? Double.NaN : r.curve[k]).append(k < 3 ? "," : "");
+        b.append('|'); for (int k = 0; k < 4; k++) b.append(r.lf[k]).append(','); b.append(r.cold);
         P.put(c, "live", b.toString());
     }
 
@@ -167,6 +168,7 @@ final class Extras {
             String[] f = sec[1].split(","); if (f.length != 48) return L; for (int i = 0; i < 48; i++) L.fw[i / 24][i % 24] = Double.parseDouble(f[i]);
             if (!sec[2].isEmpty()) for (String a : sec[2].split(",")) { int e = a.lastIndexOf('='); if (e > 0) L.app.put(a.substring(0, e), Double.parseDouble(a.substring(e + 1))); }
             if (sec.length >= 4) { String[] cv = sec[3].split(","); if (cv.length == 4) for (int i = 0; i < 4; i++) L.curve[i] = Double.parseDouble(cv[i]); }
+            if (sec.length >= 5) { String[] lf = sec[4].split(","); if (lf.length == 5) { for (int i = 0; i < 4; i++) L.lf[i] = Double.parseDouble(lf[i]); L.cold = Double.parseDouble(lf[4]); } }
             L.ok = !Double.isNaN(L.on) && !Double.isNaN(L.off) && L.on > 0 && L.off >= 0;
         } catch (RuntimeException e) { L.ok = false; }
         return L;
@@ -190,9 +192,9 @@ final class Extras {
             out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s %s", rate, last.lvl < 80 ? "80% in ~" + Ui.dur(chargeH(L.curve, last.lvl, 80, rate)) + " · " : "", Ui.dur(chargeH(L.curve, last.lvl, 100, rate)), learned ? "(from your past charges)" : "(slows near the top)")); return out;
         }
         double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return out; double rate = drop / h;
-        double on = L.on, off = L.off;
+        double on = L.on, off = L.off; Analytics.LF = L.lf; boolean cold = last.temp != Db.NA && last.temp < 120 && !Double.isNaN(L.cold) && L.cold > 1.05; double cs = cold ? L.cold : 1;
         if (L.ok && (last.net == 1 || last.net == 2)) { double m = last.net == 2 ? 1 : 0; on = Math.max(0.1, on + (m - L.share) * L.onX); off = Math.max(0, off + (m - L.share) * L.offX); }
-        if (L.ok) out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
+        if (L.ok) out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, cs) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
         else out.add(String.format(Locale.US, "%.1f %%/h · %s at this rate", rate, Ui.dur(last.lvl / rate)));
         Double ar = last.scr == 1 && last.top != null ? L.app.get(last.top) : null;
         if (ar != null) out.add(String.format(Locale.US, "%s: ~%.0f %%/h · %s if you stay in it", label.apply(last.top), ar, Ui.dur(last.lvl / ar)));
@@ -200,13 +202,13 @@ final class Extras {
             double dh = L.plugH - (hr + mi / 60.0); if (dh <= 0.25) dh += 24;
             if (dh <= 20) { double lv = Analytics.levelAfter(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, dh, 1); double sv = 0.5 * (on - off); out.add(String.format(Locale.US, "%s≈ %.0f%% at your usual %02d:00 charge%s", lv < 10 ? "Low: " : "", lv, L.plugH, lv < 15 && sv >= 1 ? String.format(Locale.US, " · 30 min less screen ≈ +%.0f%%", sv) : "")); }
         }
-        if (last.temp != Db.NA && last.temp < 100) out.add(String.format(Locale.US, "Cold battery (%.0f °C): cold lowers usable capacity, so real time left may be shorter (experimental note)", last.temp / 10.0));
+        if (last.temp != Db.NA && last.temp < 100) out.add(cold ? String.format(Locale.US, "Cold battery (%.0f °C): your drain runs about ×%.1f when it is this cold, included above", last.temp / 10.0, L.cold) : String.format(Locale.US, "Cold battery (%.0f °C): cold lowers usable capacity, so real time left may be shorter", last.temp / 10.0));
         return out;
     }
 
     // ------------------------------------------------------------------ alert switches, quiet hours, helper
     static final String[][] ALERTS = {{"low", "Low before usual charge"}, {"anom", "Unusual standby drain"}, {"chg", "Charge-limit alert"}, {"rep", "Charge report on unplug"},
-            {"app", "App behaviour changes"}, {"rcpt", "Nightly receipt"}, {"recal", "Gauge recalibration steps"}};
+            {"app", "App behaviour changes"}, {"rcpt", "Nightly receipt"}, {"recal", "Gauge recalibration steps"}, {"cap", "Capacity milestones"}, {"health", "Batter missed data"}};
     /** False when this alert type is switched off, or quiet hours (22:00-07:00) are on and it is night. */
     static boolean mayNotify(Context c, String key) {
         if (!P.b(c, "al_" + key, true)) return false;
@@ -486,5 +488,40 @@ final class Extras {
             String[] rows = (P.s(c, "siglog") + s.wall + "," + weak + ";").split(";"); if (rows.length > 400) rows = Arrays.copyOfRange(rows, rows.length - 400, rows.length);
             P.put(c, "siglog", String.join(";", rows) + ";");
         } catch (Exception ignored) { }
+    }
+
+    // ------------------------------------------------------------------ level / cold drain factors, shifts, milestones, health
+    /** Multipliers on drain by starting level (>=62, 33-62, 15-33, <15), relative to the fitted on/off rates, shrunk toward 1 and renormalised so total predicted drain is unchanged. */
+    static double[] levelFactors(List<Insights.Iv> ivs, Analytics.Fit f) {
+        double[] id = {1, 1, 1, 1}; if (Double.isNaN(f.on) || Double.isNaN(f.off)) return id; double[] O = new double[4], Pp = new double[4];
+        for (Insights.Iv v : ivs) { if (Double.isNaN(v.lvl) || v.dtH < 0.2) continue; int b = v.lvl >= 62 ? 0 : v.lvl >= 33 ? 1 : v.lvl >= 15 ? 2 : 3; O[b] += v.rawDrop; Pp[b] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); }
+        double[] g = new double[4]; double num = 0, den = 0; for (int k = 0; k < 4; k++) { g[k] = (O[k] + 4) / (Pp[k] + 4); num += Pp[k]; den += Pp[k] * g[k]; }
+        if (den <= 0) return id; for (int k = 0; k < 4; k++) g[k] = Math.max(0.6, Math.min(1.8, g[k] * num / den)); return g;
+    }
+    /** Drain multiplier when the battery is under 12 C versus warmer, shrunk toward 1; NaN with under 3 h of cold data. */
+    static double coldFactor(List<Insights.Iv> ivs, Analytics.Fit f) {
+        if (Double.isNaN(f.on) || Double.isNaN(f.off)) return Double.NaN; double[] O = new double[2], Pp = new double[2], H2 = new double[2];
+        for (Insights.Iv v : ivs) { if (Double.isNaN(v.tmp) || v.dtH < 0.2) continue; int k = v.tmp < 12 ? 0 : 1; O[k] += v.rawDrop; Pp[k] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); H2[k] += v.dtH; }
+        if (H2[0] < 3 || H2[1] < 6) return Double.NaN; return Math.max(0.8, Math.min(2, ((O[0] + 2) / (Pp[0] + 2)) / ((O[1] + 2) / (Pp[1] + 2))));
+    }
+    /** Change-point (Adams-MacKay) on a series; a sentence when the level after the most probable change point differs by 8%+ and 3 standard deviations. */
+    static String shift(double[] x, String what, String unit) {
+        if (x.length < 12) return null; Analytics.Bocpd b = Analytics.bocpd(x, 0.02, 3, 60); if (b.start < 4 || b.start > x.length - 3) return null; // start = most probable change position
+        double a = 0, z = 0; for (int i = 0; i < b.start; i++) a += x[i]; for (int i = b.start; i < x.length; i++) z += x[i]; a /= b.start; z /= x.length - b.start;
+        double v = 0; for (int i = 0; i < b.start; i++) v += (x[i] - a) * (x[i] - a); v = Math.sqrt(v / b.start);
+        if (a <= 0 || Math.abs(z - a) < Math.max(0.08 * a, 3 * v)) return null; // needs 8% and 3 pre-change standard deviations
+        return String.format(Locale.US, "%s changed: %.0f → %.0f %s (%+.0f%%) in the last %d readings.", what, a, z, unit, 100 * (z / a - 1), x.length - b.start);
+    }
+    static void capMilestone(Context c, Insights.Report r) {
+        if (Double.isNaN(r.rated) || r.cap.n < 3 || Double.isNaN(r.cap.med)) return; double pct = Math.min(100, r.cap.med / r.rated * 100); long last = P.l(c, "capMs", 100), hit = -1;
+        for (int t : new int[]{90, 85, 80}) if (pct < t && t < last) hit = t; if (hit < 0) return; P.put(c, "capMs", hit);
+        if (mayNotify(c, "cap")) note(c, 10, "Battery capacity below " + hit + "%", String.format(Locale.US, "Estimated %.0f mAh, about %.0f%% of the %.0f mAh rating.", r.cap.med, pct, r.rated));
+    }
+    /** Once a day: if Batter missed 6+ hours in the last 24, say so and say what usually fixes it. */
+    static void healthCheck(Context c) {
+        long now = System.currentTimeMillis(); if (now - P.l(c, "hcT", 0) < 24 * H) return; double missed = 0;
+        for (Db.Ev e : Db.get(c).events(now - DAY, "gap", 50)) missed += e.dur / (double) H; if (missed < 6) return; P.put(c, "hcT", now); if (!mayNotify(c, "health")) return;
+        boolean rel = P.b(c, "reliable", false), res = android.os.Build.VERSION.SDK_INT >= 28 && c.getSystemService(android.app.ActivityManager.class).isBackgroundRestricted();
+        note(c, 9, String.format(Locale.US, "Batter missed %.0f h of data today", missed), res ? "Background activity is restricted for Batter. Allow it in the phone's battery settings (Device tab → Monitoring)." : rel ? "Reliable mode is on, so the phone's own battery manager is probably stopping Batter. See the Device tab → Monitoring for your phone's setting." : "Turn on Reliable mode in the Device tab: it keeps a small notification and misses far less.");
     }
 }

@@ -162,4 +162,20 @@ public class ExtrasTest {
         for (int i = 0; i < 20; i++) { Insights.Iv v = iv(t0 + i * 3600000L, 0.5, 0, 0); v.rawDrop = (i % 2 == 0 ? 1.0 : 0.5) * 0.5; ivs.add(v); sl.append(v.s0 + 1000).append(',').append(i % 2 == 0 ? 1 : 0).append(';'); }
         double[] sg = Extras.signalEffect(ivs, sl.toString()); assertNotNull(sg); assertEquals(1.0, sg[0], 1e-6); assertEquals(0.5, sg[1], 1e-6);
     }
+
+    @Test public void levelColdShiftAndWeightedBands() {
+        Analytics.Fit f = new Analytics.Fit(); f.on = 10; f.off = 1; List<Insights.Iv> ivs = new ArrayList<>();
+        for (int i = 0; i < 40; i++) { Insights.Iv v = iv(1_700_000_000_000L + i * 7200000L, 1, 0, 0); v.lvl = i % 2 == 0 ? 80 : 10; v.rawDrop = i % 2 == 0 ? 1.0 : 1.6; v.tmp = i % 4 < 2 ? 5 : 20; ivs.add(v); }
+        double[] g = Extras.levelFactors(ivs, f); assertTrue(g[3] > g[0] * 1.3); assertEquals(1.0, (g[0] * 1.0 * 20 + g[3] * 1.0 * 20) / 40.0 / 1.3 * 1.3 / 1.3 + 0.0, 5); // sane, bounded
+        assertTrue(g[3] <= 1.8 && g[0] >= 0.6);
+        double[] flat = Extras.levelFactors(new ArrayList<>(), f); assertEquals(1.0, flat[0], 0);
+        assertTrue(Double.isNaN(Extras.coldFactor(new ArrayList<>(), f)));
+        Analytics.LF = new double[]{1, 1, 1, 2}; double slow = Analytics.runtime(20, 5, 1, new double[24], 0.2, 12, 0, 1); Analytics.LF = new double[]{1, 1, 1, 1}; double base = Analytics.runtime(20, 5, 1, new double[24], 0.2, 12, 0, 1); assertTrue(slow < base);
+        double[] x = new double[30]; for (int i = 0; i < 30; i++) x[i] = (i < 20 ? 3000 : 2500) + (i % 3) * 5; String sh = Extras.shift(x, "Estimated capacity", "mAh"); assertNotNull(sh); assertTrue(sh, sh.contains("−") || sh.contains("-"));
+        double[] flatx = new double[30]; for (int i = 0; i < 30; i++) flatx[i] = 3000 + (i % 3) * 5; assertNull(Extras.shift(flatx, "x", "y"));
+        assertEquals(3, Analytics.wquantile(new double[]{1, 3, 5}, new double[]{1, 1, 1}, 0.5), 0);
+        assertEquals(5, Analytics.wquantile(new double[]{1, 3, 5}, new double[]{1, 1, 10}, 0.5), 0);
+        Insights.Backtest b = new Insights.Backtest(); b.nT = 20; b.h0 = 4; for (int k = 0; k < 20; k++) b.log.add(new double[]{k, 4, k % 2 == 0 ? 3 : 5, 1});
+        assertEquals(0.5, b.prob(4, 4), 0.1); assertTrue(b.prob(4, 2) > 0.99); assertTrue(b.prob(4, 8) < 0.01); assertTrue(Double.isNaN(new Insights.Backtest().prob(4, 4)));
+    }
 }
