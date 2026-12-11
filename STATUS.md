@@ -48,6 +48,10 @@ v2.5: Android-reported state of health beside Batter's index (API 34+), time-at-
 ## v2.6
 Anonymised research export (raw sensor values, hours since start instead of dates, no app names or brightness) and a USB-power-meter check of the charge counter (counter energy vs meter Wh; efficiency must land in 60-100%). Both JVM-tested; the meter check has never been tried with a real meter. Also fixed a clock-dependent test.
 
+## v2.7 / v2.8
+v2.7: every card is guarded so one failure cannot close the app; plain Apps list; far fewer cards and no disclaimer text; UI smoke tests that build every screen from real database rows.
+v2.8: collapsible Device tab, Apps with separate in-front and background (foreground-service) bars, self-experiments retry their Reliable-mode switch whenever the app is opened, and an end-to-end experiment test (a planted 15% effect comes out as -15%, a null stays "not clear").
+
 ## Not verified on device (be sceptical here)
 - UI layout and rendering on real screens (no emulator available in the build environment).
 - JobScheduler cadence on vivo/other OEM builds; app-standby-bucket throttling of jobs if the app is never opened (use Reliable mode if gaps appear).

@@ -82,16 +82,20 @@ final class Usage {
     }
 
     /** Foreground minutes per app, last 24 h, biggest first (UI-thread callers must not use this). */
+    /** Time an app ran a foreground service (music, navigation, calls): the only background activity Android reports to ordinary apps (API 29+). */
+    static long bgSvc(UsageStats x) { return android.os.Build.VERSION.SDK_INT >= 29 ? x.getTotalTimeForegroundServiceUsed() : 0; }
+    static long total(UsageStats x) { return x.getTotalTimeInForeground() + bgSvc(x); }
+    /** {package, ms in front, ms foreground-service} for the busiest apps. */
     static List<Object[]> top24h(Context c, int max) {
         List<Object[]> out = new ArrayList<>();
         try {
             long now = System.currentTimeMillis();
             Map<String, UsageStats> m = c.getSystemService(UsageStatsManager.class).queryAndAggregateUsageStats(now - 86400000L, now);
             List<UsageStats> l = new ArrayList<>(m.values());
-            l.sort((a, b) -> Long.compare(b.getTotalTimeInForeground(), a.getTotalTimeInForeground()));
+            l.sort((a, b) -> Long.compare(total(b), total(a)));
             for (UsageStats x : l) {
-                if (x.getTotalTimeInForeground() < 60000 || out.size() >= max) break;
-                if (!ignored(c, x.getPackageName())) out.add(new Object[]{x.getPackageName(), x.getTotalTimeInForeground()});
+                if (total(x) < 60000 || out.size() >= max) break;
+                if (!ignored(c, x.getPackageName())) out.add(new Object[]{x.getPackageName(), x.getTotalTimeInForeground(), bgSvc(x)});
             }
         } catch (Exception ignored) { }
         return out;

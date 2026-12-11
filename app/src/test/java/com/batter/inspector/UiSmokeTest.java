@@ -42,6 +42,14 @@ public class UiSmokeTest {
         a.safe("broken card", () -> { throw new IllegalStateException("boom"); });
         assertEquals(before + 1, P.l(ctx, "errN", 0)); assertTrue(P.s(ctx, "errLast").startsWith("broken card: IllegalStateException"));
     }
+    @Test public void foldedCardsOpenOnTapAndAppBarsBuild() {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); a.select(4, false);
+        android.widget.LinearLayout body = a.fold("Probe", "summary"); assertEquals(android.view.View.GONE, body.getVisibility());
+        ((android.view.View) ((android.widget.LinearLayout) body.getParent()).getChildAt(0)).performClick(); assertEquals(android.view.View.VISIBLE, body.getVisibility());
+        ((android.view.View) ((android.widget.LinearLayout) body.getParent()).getChildAt(0)).performClick(); assertEquals(android.view.View.GONE, body.getVisibility());
+        android.widget.LinearLayout box = new android.widget.LinearLayout(a); a.thinBar(box, "In front", 0, 1, 0xFF00FF00); a.thinBar(box, "Background", 7_200_000L, 7_200_000L, 0xFF0000FF); assertEquals(2, box.getChildCount());
+        assertNotNull(Usage.top24h(ctx, 30));
+    }
     @Test public void freshInstallWithNineSamples() { seed(9); allScreens("9 samples"); }
     @Test public void monthOfHistory() { seed(100000); allScreens("30 days"); }
 }
