@@ -224,7 +224,9 @@ final class Analytics {
     }
 
     /** Result of Bayesian online change-point detection: probability that the series changed within the last `recent` points, and the most likely start of the current regime. */
-    static final class Bocpd { double pRecent; int start; }
+    static final class Bocpd { double pRecent, ll, hazard; int start; }
+    /** Runs the detector at each hazard rate and keeps the one with the highest marginal likelihood of the series, so the expected time between changes is learned, not assumed. */
+    static Bocpd bocpdBest(double[] x, double[] hazards, int recent, int cap) { Bocpd best = null; for (double h : hazards) { Bocpd b = bocpd(x, h, recent, cap); b.hazard = h; if (best == null || b.ll > best.ll) best = b; } return best; }
     /**
      * Adams & MacKay (2007) with a Normal-Gamma conjugate model (Student-t predictive) and constant hazard. Posterior over "run length" kept to `cap` entries.
      * Cost O(n * cap); memory O(cap).
@@ -241,6 +243,7 @@ final class Analytics {
             }
             int m2 = Math.min(m + 1, cap); double[] np = new double[m2], nm = new double[m2], nk = new double[m2], na = new double[m2], nb = new double[m2];
             double cp = 0; for (int r = 0; r < m; r++) cp += p[r] * pred[r] * hazard;
+            out.ll += Math.log(Math.max(1e-300, cp / hazard));
             np[0] = cp; nm[0] = med; nk[0] = 1; na[0] = 1; nb[0] = sd * sd;
             for (int r = 0; r < m && r + 1 < m2; r++) {
                 np[r + 1] = p[r] * pred[r] * (1 - hazard);

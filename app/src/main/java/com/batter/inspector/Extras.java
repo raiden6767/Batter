@@ -266,28 +266,35 @@ final class Extras {
     }
 
     // ------------------------------------------------------------------ per-app behaviour baselines
-    /** st: pkg -> {days seen, mean background bytes, mean foreground-service ms}. Returns alerts for apps at 3x their own baseline, then folds today in (EWMA 0.15 after 5 days). */
+    /**
+     * st: pkg -> {days seen, mean background bytes, mean fg-service ms, smoothed error and mean absolute deviation for each}. The mean adapts with a Trigg-Leach gain (fast when the app's usage
+     * is trending, slow when it is noise), and an alert needs both 3x the mean and mean + 6 mean-deviations, so a naturally jumpy app needs a bigger jump than a steady one.
+     */
     static List<String> appStep(Map<String, double[]> st, List<Object[]> l, java.util.function.Function<String, String> label) {
         List<String> out = new ArrayList<>();
         for (Object[] o : l) {
             String p = (String) o[0]; double fgs = ((Number) o[2]).doubleValue(), net = o.length > 3 ? ((Number) o[3]).doubleValue() : 0;
-            double[] b = st.get(p); if (b == null) { b = new double[3]; st.put(p, b); }
+            double[] b = st.get(p); if (b == null) { b = new double[7]; st.put(p, b); }
             if (b[0] >= 5) {
-                if (net >= 50e6 && net >= 3 * Math.max(b[1], 1e6)) out.add(String.format(Locale.US, "%s used %.0f MB of background data in the last day (usually %.0f MB).", label.apply(p), net / 1e6, b[1] / 1e6));
-                if (fgs >= 30 * 60000.0 && fgs >= 3 * Math.max(b[2], 5 * 60000.0)) out.add(String.format(Locale.US, "%s ran a foreground service for %.0f min in the last day (usually %.0f min).", label.apply(p), fgs / 60000, b[2] / 60000));
+                if (net >= 50e6 && net >= Math.max(3 * Math.max(b[1], 1e6), b[1] + 6 * Math.max(b[4], 1e6))) out.add(String.format(Locale.US, "%s used %.0f MB of background data in the last day (usually %.0f MB).", label.apply(p), net / 1e6, b[1] / 1e6));
+                if (fgs >= 30 * 60000.0 && fgs >= Math.max(3 * Math.max(b[2], 5 * 60000.0), b[2] + 6 * Math.max(b[6], 60000.0))) out.add(String.format(Locale.US, "%s ran a foreground service for %.0f min in the last day (usually %.0f min).", label.apply(p), fgs / 60000, b[2] / 60000));
             }
-            double k = b[0] < 5 ? 1.0 / (b[0] + 1) : 0.15; b[1] += k * (net - b[1]); b[2] += k * (fgs - b[2]); b[0]++;
+            for (int j = 0; j < 2; j++) { int m = 1 + j, e = 3 + 2 * j; double x = j == 0 ? net : fgs, err = x - b[m];
+                double k = b[0] < 5 ? 1.0 / (b[0] + 1) : Math.max(0.05, Math.min(0.5, Math.abs(b[e]) / Math.max(b[e + 1], 1e-9)));
+                b[e] = 0.2 * err + 0.8 * b[e]; b[e + 1] = 0.2 * Math.abs(err) + 0.8 * b[e + 1]; b[m] += k * err; }
+            b[0]++;
         }
         return out;
     }
     static Map<String, double[]> loadBase(String s) {
         Map<String, double[]> m = new HashMap<>();
-        for (String e : s.split(",")) { try { int i = e.lastIndexOf('='); String[] f = e.substring(i + 1).split(":"); if (i > 0) m.put(e.substring(0, i), new double[]{Double.parseDouble(f[0]), Double.parseDouble(f[1]), Double.parseDouble(f[2])}); } catch (RuntimeException ignored) { } }
+        for (String e : s.split(",")) { try { int i = e.lastIndexOf('='); String[] f = e.substring(i + 1).split(":"); if (i > 0) { double[] v = new double[7]; for (int q = 0; q < f.length && q < 7; q++) v[q] = Double.parseDouble(f[q]); m.put(e.substring(0, i), v); } } catch (RuntimeException ignored) { } }
         return m;
     }
     static String saveBase(Map<String, double[]> m) {
         List<Map.Entry<String, double[]>> l = new ArrayList<>(m.entrySet()); l.sort((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0])); StringBuilder b = new StringBuilder();
-        for (int i = 0; i < l.size() && i < 80; i++) { String k = l.get(i).getKey(); if (k.indexOf(',') >= 0 || k.indexOf('=') >= 0) continue; double[] v = l.get(i).getValue(); b.append(b.length() > 0 ? "," : "").append(k).append('=').append(v[0]).append(':').append(v[1]).append(':').append(v[2]); }
+        for (int i = 0; i < l.size() && i < 80; i++) { String k = l.get(i).getKey(); if (k.indexOf(',') >= 0 || k.indexOf('=') >= 0) continue; double[] v = l.get(i).getValue(); b.append(b.length() > 0 ? "," : "").append(k).append('=');
+            for (int q = 0; q < 7; q++) b.append(q == 0 ? "" : ":").append(v[q]); }
         return b.toString();
     }
     /** About once a day: compare each app's last 24 h with its own history. Needs usage access. */
@@ -491,22 +498,37 @@ final class Extras {
     }
 
     // ------------------------------------------------------------------ level / cold drain factors, shifts, milestones, health
-    /** Multipliers on drain by starting level (>=62, 33-62, 15-33, <15), relative to the fitted on/off rates, shrunk toward 1 and renormalised so total predicted drain is unchanged. */
+    /** Multipliers on drain by starting level (>=62, 33-62, 15-33, <15), relative to the fitted on/off rates. The shrinkage toward 1 is chosen by 2-fold cross-validation on this phone's own intervals. */
     static double[] levelFactors(List<Insights.Iv> ivs, Analytics.Fit f) {
-        double[] id = {1, 1, 1, 1}; if (Double.isNaN(f.on) || Double.isNaN(f.off)) return id; double[] O = new double[4], Pp = new double[4];
-        for (Insights.Iv v : ivs) { if (Double.isNaN(v.lvl) || v.dtH < 0.2) continue; int b = v.lvl >= 62 ? 0 : v.lvl >= 33 ? 1 : v.lvl >= 15 ? 2 : 3; O[b] += v.rawDrop; Pp[b] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); }
-        double[] g = new double[4]; double num = 0, den = 0; for (int k = 0; k < 4; k++) { g[k] = (O[k] + 4) / (Pp[k] + 4); num += Pp[k]; den += Pp[k] * g[k]; }
-        if (den <= 0) return id; for (int k = 0; k < 4; k++) g[k] = Math.max(0.6, Math.min(1.8, g[k] * num / den)); return g;
+        double[] id = {1, 1, 1, 1}; if (Double.isNaN(f.on) || Double.isNaN(f.off)) return id;
+        double[][] O = new double[2][4], Pp = new double[2][4]; int i = 0;
+        for (Insights.Iv v : ivs) { if (Double.isNaN(v.lvl) || v.dtH < 0.2) continue; int b = v.lvl >= 62 ? 0 : v.lvl >= 33 ? 1 : v.lvl >= 15 ? 2 : 3, h = (i++ / 3) % 2; O[h][b] += v.rawDrop; Pp[h][b] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); }
+        double[] all = new double[4], pall = new double[4]; for (int k = 0; k < 4; k++) { all[k] = O[0][k] + O[1][k]; pall[k] = Pp[0][k] + Pp[1][k]; }
+        return shrinkFactors(all, pall, cvTau(O, Pp));
     }
-    /** Drain multiplier when the battery is under 12 C versus warmer, shrunk toward 1; NaN with under 3 h of cold data. */
+    /** Shrinkage strength (points of drain of pseudo-evidence) with the lowest held-out squared error when fitted on one half and tested on the other. */
+    static double cvTau(double[][] O, double[][] Pp) {
+        double best = 4, bs = Double.MAX_VALUE;
+        for (double tau : new double[]{0.5, 2, 8, 32, 128}) { double s = 0;
+            for (int h = 0; h < 2; h++) { double[] g = shrinkFactors(O[h], Pp[h], tau); for (int k = 0; k < g.length; k++) { double e = O[1 - h][k] - g[k] * Pp[1 - h][k]; s += e * e; } }
+            if (s < bs - 1e-12) { bs = s; best = tau; } }
+        return best;
+    }
+    static double[] shrinkFactors(double[] O, double[] Pp, double tau) {
+        int m = O.length; double[] g = new double[m]; double num = 0, den = 0; for (int k = 0; k < m; k++) { g[k] = (O[k] + tau) / (Pp[k] + tau); num += Pp[k]; den += Pp[k] * g[k]; }
+        if (den <= 0) { Arrays.fill(g, 1); return g; } for (int k = 0; k < m; k++) g[k] = Math.max(0.6, Math.min(1.8, g[k] * num / den)); return g;
+    }
+    /** Drain multiplier when the battery is under 12 C versus warmer; NaN with under 3 h of cold data. Shrinkage chosen by cross-validation like the level factors. */
     static double coldFactor(List<Insights.Iv> ivs, Analytics.Fit f) {
-        if (Double.isNaN(f.on) || Double.isNaN(f.off)) return Double.NaN; double[] O = new double[2], Pp = new double[2], H2 = new double[2];
-        for (Insights.Iv v : ivs) { if (Double.isNaN(v.tmp) || v.dtH < 0.2) continue; int k = v.tmp < 12 ? 0 : 1; O[k] += v.rawDrop; Pp[k] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); H2[k] += v.dtH; }
-        if (H2[0] < 3 || H2[1] < 6) return Double.NaN; return Math.max(0.8, Math.min(2, ((O[0] + 2) / (Pp[0] + 2)) / ((O[1] + 2) / (Pp[1] + 2))));
+        if (Double.isNaN(f.on) || Double.isNaN(f.off)) return Double.NaN; double[][] O = new double[2][2], Pp = new double[2][2]; double[] H2 = new double[2]; int i = 0;
+        for (Insights.Iv v : ivs) { if (Double.isNaN(v.tmp) || v.dtH < 0.2) continue; int k = v.tmp < 12 ? 0 : 1, h = (i++ / 3) % 2; O[h][k] += v.rawDrop; Pp[h][k] += v.dtH * (v.on * f.on + (1 - v.on) * f.off); H2[k] += v.dtH; }
+        if (H2[0] < 3 || H2[1] < 6) return Double.NaN;
+        double[] o = {O[0][0] + O[1][0], O[0][1] + O[1][1]}, p = {Pp[0][0] + Pp[1][0], Pp[0][1] + Pp[1][1]}, g = shrinkFactors(o, p, cvTau(O, Pp));
+        return Math.max(0.8, Math.min(2, g[0] / g[1]));
     }
     /** Change-point (Adams-MacKay) on a series; a sentence when the level after the most probable change point differs by 8%+ and 3 standard deviations. */
     static String shift(double[] x, String what, String unit) {
-        if (x.length < 12) return null; Analytics.Bocpd b = Analytics.bocpd(x, 0.02, 3, 60); if (b.start < 4 || b.start > x.length - 3) return null; // start = most probable change position
+        if (x.length < 12) return null; Analytics.Bocpd b = Analytics.bocpdBest(x, new double[]{0.005, 0.02, 0.08}, 3, 60); if (b.start < 4 || b.start > x.length - 3) return null; // start = most probable change position
         double a = 0, z = 0; for (int i = 0; i < b.start; i++) a += x[i]; for (int i = b.start; i < x.length; i++) z += x[i]; a /= b.start; z /= x.length - b.start;
         double v = 0; for (int i = 0; i < b.start; i++) v += (x[i] - a) * (x[i] - a); v = Math.sqrt(v / b.start);
         if (a <= 0 || Math.abs(z - a) < Math.max(0.08 * a, 3 * v)) return null; // needs 8% and 3 pre-change standard deviations

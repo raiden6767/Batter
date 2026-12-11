@@ -549,6 +549,7 @@ public class MainActivity extends Activity {
         line(c, String.format(Locale.US, "%d forecasts of \"time to lose 15%%\" checked against what happened. Typical miss: %.0f%%.", n, abs * 100), Ui.TXT);
         if (!Double.isNaN(b.cover)) line(c, String.format(Locale.US, "The stated range held the real answer %.0f%% of the time (aimed at 80%%).", b.cover * 100), Ui.TXT);
         if (!Double.isNaN(b.errEarly) && n >= 12) line(c, String.format(Locale.US, "Miss size: %.0f%% in the first half, %.0f%% in the second. %s", b.errEarly * 100, b.errLate * 100, b.errLate < b.errEarly ? "It is learning from its own misses." : "No improvement yet."), Ui.TXT);
+        if (!Double.isNaN(b.gain)) small(c, String.format(Locale.US, "Self-tuned on your history: model memory %.0f days, error-band memory %s, correction gain %.2f, band growth with horizon ^%.2f.", r.hl, b.half > 1e6 ? "all" : String.format(Locale.US, "%.0f forecasts", b.half), b.gain, b.gam));
         if (Math.abs(b.learnB) >= 0.03) line(c, String.format(Locale.US, "Current self-correction: forecasts nudged %+.0f%%.", b.learnB * 100), Ui.TXT);
         java.text.DateFormat f = new java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault());
         for (int i = n - 1; i >= Math.max(0, n - 5); i--) { double[] x = b.log.get(i); Ui.row(this, c, f.format(new java.util.Date((long) x[0])), String.format(Locale.US, "said %s, was %s %s", Ui.dur(x[1]), Ui.dur(x[2]), x[3] == 1 ? "✓" : ""), Ui.TXT); }
@@ -720,7 +721,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.22");
+        small(this.card(null), "Batter 2.23");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

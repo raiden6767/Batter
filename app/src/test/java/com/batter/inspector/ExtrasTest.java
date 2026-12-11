@@ -178,4 +178,25 @@ public class ExtrasTest {
         Insights.Backtest b = new Insights.Backtest(); b.nT = 20; b.h0 = 4; for (int k = 0; k < 20; k++) b.log.add(new double[]{k, 4, k % 2 == 0 ? 3 : 5, 1});
         assertEquals(0.5, b.prob(4, 4), 0.1); assertTrue(b.prob(4, 2) > 0.99); assertTrue(b.prob(4, 8) < 0.01); assertTrue(Double.isNaN(new Insights.Backtest().prob(4, 4)));
     }
+
+    @Test public void tuningIsDataDriven() {
+        // hazard: a series with frequent steps should favour a higher hazard than a flat one
+        double[] flat = new double[60], steppy = new double[60]; Random rnd = new Random(3);
+        for (int i = 0; i < 60; i++) { flat[i] = 10 + rnd.nextGaussian() * 0.2; steppy[i] = (i / 6 % 2 == 0 ? 10 : 14) + rnd.nextGaussian() * 0.2; }
+        double[] hz = {0.005, 0.02, 0.08}; // frequent changes make high hazards relatively less costly than they are on a flat series
+        assertTrue(Analytics.bocpd(steppy, 0.08, 3, 60).ll - Analytics.bocpd(steppy, 0.005, 3, 60).ll > Analytics.bocpd(flat, 0.08, 3, 60).ll - Analytics.bocpd(flat, 0.005, 3, 60).ll);
+        Analytics.Bocpd bb = Analytics.bocpdBest(flat, hz, 3, 60); assertEquals(0.005, bb.hazard, 0); assertEquals(Analytics.bocpd(flat, 0.005, 3, 60).ll, bb.ll, 1e-9);
+        // CV shrinkage: pure noise around 1 wants strong shrinkage; a real, consistent effect wants weak shrinkage
+        double[][] O = new double[2][4], P = new double[2][4]; Random r2 = new Random(5);
+        for (int h = 0; h < 2; h++) for (int k = 0; k < 4; k++) { P[h][k] = 10; O[h][k] = 10 * (1 + r2.nextGaussian() * 0.3); }
+        double noisy = Extras.cvTau(O, P); for (int h = 0; h < 2; h++) for (int k = 0; k < 4; k++) O[h][k] = 10 * (k == 3 ? 1.5 : 0.9) + (h == 0 ? 0.1 : -0.1);
+        assertTrue(noisy > Extras.cvTau(O, P));
+        // app baseline: steady app stays quiet, jumpy app needs a bigger jump
+        Map<String, double[]> st = new HashMap<>(); double[] vals = {20e6, 140e6, 30e6, 160e6, 25e6, 150e6, 20e6, 140e6};
+        for (double v : vals) Extras.appStep(st, Collections.singletonList(new Object[]{"j", 0L, 0L, (long) v}), p -> p);
+        assertTrue(Extras.appStep(st, Collections.singletonList(new Object[]{"j", 0L, 0L, 210_000_000L}), p -> p).isEmpty());
+        assertEquals(7, Extras.loadBase(Extras.saveBase(st)).get("j").length);
+        // legacy 3-field state still loads
+        assertEquals(5.0, Extras.loadBase("a.b=5.0:1.0:2.0").get("a.b")[0], 0);
+    }
 }

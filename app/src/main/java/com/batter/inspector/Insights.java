@@ -20,13 +20,13 @@ final class Insights {
     static final class Night { long s0, end; double hours, drop, rate, usual = Double.NaN; int n; }
     static final class AppA { String pkg; int n; double rate, lo, hi, ratio, hours; }
     /** Rolling-origin evaluation. mae[0..3] = flat rate / on-off split / + hour profile / + weekday profile. q = conformal 80% relative-error bound; cover = coverage of that bound on the held-out newest 30%. */
-    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN, learnB, errEarly = Double.NaN, errLate = Double.NaN, alpha = 0.2, h0; int nTest, nT; List<double[]> log = new ArrayList<>();
+    static final class Backtest { int n; double[] mae = new double[4]; double mae3, bias, naive, skill, qLo = Double.NaN, qHi = Double.NaN, cover = Double.NaN, learnB, errEarly = Double.NaN, errLate = Double.NaN, alpha = 0.2, h0, half = 25, gm = 0.05, gam = 0.5, gain = Double.NaN; int nTest, nT; List<double[]> log = new ArrayList<>();
         /** Band scale for a forecast of h hours: relative error grows with horizon (calibrated on ~h0-hour forecasts). */
-        double hs(double h) { return h0 > 0 ? Math.max(0.7, Math.min(2, Math.sqrt(h / h0))) : 1; }
+        double hs(double h) { return h0 > 0 ? Math.max(0.7, Math.min(2, Math.pow(h / h0, gam))) : 1; }
         /** Recency-weighted share of past errors under which a forecast of predH hours would still reach needH. NaN under 10 scored forecasts. */
         double prob(double predH, double needH) {
             int n = log.size(); if (nT < 10 || n < 10) return Double.NaN; double s = 0, z = 0, sc = hs(predH);
-            for (int k = 0; k < n; k++) { double[] g = log.get(k); double er = (g[2] - g[1]) / g[1] * sc, w = Math.pow(0.5, (n - 1 - k) / 25.0); z += w; if (predH * (1 + er) >= needH) s += w; }
+            for (int k = 0; k < n; k++) { double[] g = log.get(k); double er = (g[2] - g[1]) / g[1] * sc, w = Math.pow(0.5, (n - 1 - k) / half); z += w; if (predH * (1 + er) >= needH) s += w; }
             return s / z;
         } }
     static final class Net { boolean ok; String why; double offExtra, offLo, offHi, onExtra, onLo, onHi, mobileShare; }
@@ -69,7 +69,7 @@ final class Insights {
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
-        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double[] curve, sig, lf = {1, 1, 1, 1}; double cold = Double.NaN; List<String> shifts = new ArrayList<>(); List<String> leak = new ArrayList<>(); int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
+        boolean usingPrior; double priorShare; Net net; List<Charger> chargers = new ArrayList<>(); Analytics.Bocpd cp; double cpBefore, cpAfter; int cpRuns; long cpFrom, cpTo; List<String> cpCause = new ArrayList<>(); double hl = 10; double[] curve, sig, lf = {1, 1, 1, 1}; double cold = Double.NaN; List<String> shifts = new ArrayList<>(); List<String> leak = new ArrayList<>(); int streak; double[] mot; Night night; Extras.Dwell dw7, dw30; List<Extras.Nat> nat = new ArrayList<>(); List<double[]> days = new ArrayList<>(); Extras.Types types; Audit audit; Ocv ocv; Health health; Wear wear; Plan plan; Trend trend; double cycles; int daysOfData;
 
         /** Hours remaining from this level using the user's own rates and daily screen rhythm; null while still learning. */
         /** Chance (0-1) of still being above 10% after needH hours, from this phone's own forecast errors; NaN while it has too few. */
@@ -208,6 +208,7 @@ final class Insights {
         if (!Double.isNaN(f0.on) && !Double.isNaN(f0.off)) { r.ivs = intervals(ss, capGuess, u, f0, brMax, au); r.audit = new Audit(); r.audit.ctrNoise = au[0]; r.audit.ctrN = (int) au[1]; } // pass 2: model-driven smoothed levels + variance weights
 
         // ----- rates by context: exponentially forgetting model over the last 45 days -----
+        chooseHL(r.ivs); r.hl = HL;
         Model md = modelAt(r.ivs, now); r.fit = shrink(md.fit, Double.isNaN(capGuess) ? 4500 : capGuess, r);  r.fallbackOn = md.fb; r.fw = md.fw; r.f24 = md.f24;
         double tot = 0; for (Iv v : r.ivs) if (v.end >= now - 14 * DAY) tot += v.dtH;
         r.hours = tot; r.learnHave = (int) Math.min(r.learnNeed, tot); r.daysOfData = md.blk.length == 0 ? 0 : Arrays.stream(md.blk).max().getAsInt() + 1;
@@ -234,7 +235,7 @@ final class Insights {
 
         if (r.runs.size() >= 10) {
             int from = Math.max(0, r.runs.size() - 60); double[] lg = new double[r.runs.size() - from]; for (int i = from; i < r.runs.size(); i++) lg[i - from] = Math.log(Math.max(0.02, r.runs.get(i).rate));
-            r.cp = Analytics.bocpd(lg, 0.01, 8, 80);
+            r.cp = Analytics.bocpdBest(lg, new double[]{0.003, 0.01, 0.04}, 8, 80);
             if (r.cp.pRecent >= 0.8 && r.cp.start >= 3 && lg.length - r.cp.start >= 2) {
                 int k0 = from + r.cp.start; r.cpFrom = r.runs.get(k0 - 1).s0; r.cpTo = r.runs.get(k0).end;
                 double[] be = Arrays.copyOfRange(lg, 0, r.cp.start), af = Arrays.copyOfRange(lg, r.cp.start, lg.length);
@@ -263,14 +264,14 @@ final class Insights {
         return n;
     }
 
-    static final double HALF_LIFE_DAYS = 10;
+    
     /** Everything the forecast needs, learned from intervals ending at or before t0 with exponential forgetting (half-life 10 days): the model tracks drift (OS updates, new habits) instead of averaging over a fixed window. */
     static final class Model { Analytics.Fit fit = new Analytics.Fit(); double[][] fw = new double[2][24]; double[] f24 = new double[24]; double fb = 0.2, hours; double[] d, on, off, w; int[] blk; List<Iv> used = new ArrayList<>(); }
     static Model modelAt(List<Iv> ivs, long t0) {
         Model m = new Model(); double tOn = 0, wsum = 0;
         for (Iv v : ivs) if (v.end <= t0 && v.end > t0 - 45 * DAY) { m.used.add(v); m.hours += v.dtH; tOn += v.on * v.dtH; wsum += v.w; }
         int n = m.used.size(); m.d = new double[n]; m.on = new double[n]; m.off = new double[n]; m.w = new double[n];
-        for (int i = 0; i < n; i++) { Iv v = m.used.get(i); m.d[i] = v.drop; m.on[i] = v.dtH * v.on; m.off[i] = v.dtH * (1 - v.on); m.w[i] = v.w * n / Math.max(wsum, 1e-9) * Math.pow(0.5, (t0 - v.end) / (HALF_LIFE_DAYS * DAY)); }
+        for (int i = 0; i < n; i++) { Iv v = m.used.get(i); m.d[i] = v.drop; m.on[i] = v.dtH * v.on; m.off[i] = v.dtH * (1 - v.on); m.w[i] = v.w * n / Math.max(wsum, 1e-9) * Math.pow(0.5, (t0 - v.end) / (HL * DAY)); }
         m.fit = Analytics.fit(m.d, m.on, m.off, m.w); m.fb = m.hours > 0 ? tOn / m.hours : 0.2; m.blk = dayBlocks(m.used);
         double[][] pr = profiles(m.used, m.fb, t0); m.fw = new double[][]{pr[0], pr[1]}; m.f24 = pr[2]; return m;
     }
@@ -305,7 +306,7 @@ final class Insights {
     static double[][] profiles(List<Iv> ivs, double fallback) { return profiles(ivs, fallback, 0); }
     static double[][] profiles(List<Iv> ivs, double fallback, long t0) {
         double[][] on = new double[3][24], t = new double[3][24];
-        for (Iv v : ivs) { double dc = t0 == 0 ? 1 : Math.pow(0.5, Math.max(0, t0 - v.end) / (HALF_LIFE_DAYS * DAY)); for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH * dc; t[k][v.hour] += v.dtH * dc; } }
+        for (Iv v : ivs) { double dc = t0 == 0 ? 1 : Math.pow(0.5, Math.max(0, t0 - v.end) / (HL * DAY)); for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH * dc; t[k][v.hour] += v.dtH * dc; } }
         double[][] f = new double[3][24];
         for (int h = 0; h < 24; h++) {
             f[2][h] = t[2][h] >= 1 ? on[2][h] / t[2][h] : Double.NaN;
@@ -354,8 +355,19 @@ final class Insights {
      * data, measure the real time, and keep the signed relative error. 10%/90% conformal quantiles of those errors form the 80% band; the newest 30% of
      * origins are held out to measure real (out-of-sample) coverage.
      */
-    static void timeCalib(List<Iv> ivs, Backtest out) {
-        final double D = 15; List<Double> errs = new ArrayList<>(); long lastOrigin = 0; double b = 0;
+    /** Forecast memory (days) chosen from the data: the candidate with the smallest mean relative miss on this phone's own past "time to lose 15 points" forecasts. */
+    static volatile double HL = 10;
+    static double chooseHL(List<Iv> ivs) {
+        double best = 10, bs = Double.MAX_VALUE;
+        for (double h : new double[]{5, 10, 20, 60}) {
+            HL = h; List<double[]> f = rawForecasts(ivs); if (f.size() < 12) { HL = 10; return 10; }
+            double s = 0; for (double[] x : f) s += Math.abs(x[2] - x[1]) / x[1]; s /= f.size(); if (s < bs - 1e-9 || (Math.abs(s - bs) <= 1e-9 && h == 10)) { bs = s; best = h; }
+        }
+        HL = best; return best;
+    }
+    /** {origin, forecast hours to lose 15 points, actual hours} for origins at least 3 h apart, from the model as it stood at each origin. */
+    static List<double[]> rawForecasts(List<Iv> ivs) {
+        final double D = 15; List<double[]> out = new ArrayList<>(); long lastOrigin = 0;
         for (int i = 0; i < ivs.size(); i++) {
             Iv o = ivs.get(i); if (o.s0 < lastOrigin + 3 * 3600000L) continue;
             double cum = 0, hrs = 0, act = Double.NaN; int j = i;
@@ -364,29 +376,51 @@ final class Insights {
             }
             if (Double.isNaN(act)) continue;
             Model mm = modelAt(ivs, o.s0); if (mm.hours < 12) continue; Analytics.Fit f = mm.fit; if (Double.isNaN(f.on) || Double.isNaN(f.off)) continue;
-            Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0); double tOn = mm.fb * mm.hours, tT = mm.hours; double[][] pr = {mm.fw[0], mm.fw[1], mm.f24};
-            double pred = Analytics.runtime(D, f.on, f.off, new double[][]{pr[0], pr[1]}, tOn / tT, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
-            // Online learning from each outcome: pred is corrected by a running bias (Robbins-Monro step), then the miss feeds back into the next forecast.
-            double pc = pred * (1 + b), er = (act - pc) / pc; errs.add(er); lastOrigin = o.s0;
-            out.log.add(new double[]{o.s0, pc, act, 0});
-            b = Math.max(-0.4, Math.min(0.6, b + 0.2 * er));
+            Calendar c = Calendar.getInstance(); c.setTimeInMillis(o.s0); double tOn = mm.fb * mm.hours, tT = mm.hours;
+            double pred = Analytics.runtime(D, f.on, f.off, new double[][]{mm.fw[0], mm.fw[1]}, tOn / tT, c.get(Calendar.DAY_OF_WEEK), c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1);
+            out.add(new double[]{o.s0, pred, act}); lastOrigin = o.s0;
+        }
+        return out;
+    }
+    /**
+     * Scores every forecast, learning online. The bias is a scalar Kalman filter: gain = (P+Q)/(P+Q+R), with the measurement noise R and the process noise Q both estimated from the
+     * innovations (covariance matching), so it reacts fast when forecasts drift and settles when they are steady. The error band is a recency-weighted adaptive-conformal band whose memory
+     * (half-life) and step size are picked by the lowest interval score on this phone's own history. The band's growth with horizon is fitted too.
+     */
+    static void timeCalib(List<Iv> ivs, Backtest out) {
+        List<double[]> raw = rawForecasts(ivs); List<Double> errs = new ArrayList<>(); double b = 0, P = 0.25, R = 0.1, Q = 0.002;
+        for (double[] x : raw) {
+            double pred = x[1], act = x[2], pc = pred * (1 + b), er = (act - pc) / pc; errs.add(er); out.log.add(new double[]{x[0], pc, act, 0});
+            double z = (act - pred) / pred, in = z - b, S = P + Q + R, K = (P + Q) / S; // z measures the bias directly
+            b = Math.max(-0.4, Math.min(0.6, b + K * in)); P = (1 - K) * (P + Q); R = Math.max(0.005, 0.9 * R + 0.1 * in * in); Q = Math.max(1e-4, Math.min(0.05, 0.9 * Q + 0.1 * Math.max(1e-4, in * in - P - R))); out.gain = K;
         }
         int n = errs.size(); out.nT = n; out.learnB = b; if (n < 10) return;
-        // Adaptive conformal (Gibbs & Candes): the band's miss rate target is 0.2; after every forecast the working level alpha moves up when the band was too wide and down when it missed.
         double[] e = arr(errs), neg = new double[n]; for (int k = 0; k < n; k++) neg[k] = -e[k];
-        double al = 0.2; int hit = 0, tested = 0;
-        for (int k = 10; k < n; k++) {
-            double t = Math.max(0.01, Math.min(0.45, al / 2)), hi = Analytics.conformal(Arrays.copyOf(e, k), t), lo = -Analytics.conformal(Arrays.copyOf(neg, k), t);
-            if (Double.isNaN(hi) || Double.isNaN(lo)) continue;
-            boolean in = e[k] <= hi && e[k] >= lo; tested++; if (in) hit++; out.log.get(k)[3] = in ? 1 : 0;
-            al = Math.max(0.02, Math.min(0.6, al + 0.05 * (0.2 - (in ? 0 : 1))));
+        double[] best = null; double bh = 25, bg = 0.05;
+        for (double hl : new double[]{10, 25, 60, 1e9}) for (double gm : new double[]{0.01, 0.05, 0.1}) { double[] s = band(e, neg, hl, gm, null); if (s != null && (best == null || s[0] < best[0] - 1e-12)) { best = s; bh = hl; bg = gm; } }
+        double[] fin = band(e, neg, bh, bg, out.log); if (fin == null) return;
+        double al = fin[1]; out.half = bh; out.gm = bg; out.alpha = al; double t = Math.max(0.01, Math.min(0.45, al / 2)), w[] = weights(n, bh);
+        out.qHi = Analytics.wquantile(e, w, 1 - t); out.qLo = -Analytics.wquantile(neg, w, 1 - t);
+        double[] acts = new double[n]; for (int k = 0; k < n; k++) acts[k] = out.log.get(k)[2]; out.h0 = Analytics.median(acts);
+        if (n >= 20) { // horizon exponent: slope of log|miss| on log(forecast / typical), shrunk to 0.5 (a random walk) with 40 pseudo-observations
+            double mx = 0, my = 0; double[] lx = new double[n], ly = new double[n]; for (int k = 0; k < n; k++) { lx[k] = Math.log(out.log.get(k)[1] / out.h0); ly[k] = Math.log(Math.abs(e[k]) + 0.03); mx += lx[k] / n; my += ly[k] / n; }
+            double sxy = 0, sxx = 0; for (int k = 0; k < n; k++) { sxy += (lx[k] - mx) * (ly[k] - my); sxx += (lx[k] - mx) * (lx[k] - mx); }
+            if (sxx > 1e-6) out.gam = Math.max(0.2, Math.min(0.9, 0.5 + (sxy / sxx - 0.5) * n / (n + 40.0)));
         }
-        out.alpha = al; double t = Math.max(0.01, Math.min(0.45, al / 2));
-        double[] w = new double[n]; for (int k = 0; k < n; k++) w[k] = Math.pow(0.5, (n - 1 - k) / 25.0); // recent forecasts count more
-        out.qHi = Analytics.wquantile(e, w, 1 - t); out.qLo = -Analytics.wquantile(neg, w, 1 - t); double[] acts = new double[n]; for (int k = 0; k < n; k++) acts[k] = out.log.get(k)[2]; out.h0 = Analytics.median(acts);
-        out.nTest = tested; if (tested >= 3) out.cover = hit / (double) tested;
+        out.nTest = (int) fin[3]; if (out.nTest >= 3) out.cover = fin[2] / out.nTest;
         int h = n / 2; double a = 0, c2 = 0; for (int k = 0; k < h; k++) a += Math.abs(e[k]) / h; for (int k = h; k < n; k++) c2 += Math.abs(e[k]) / (n - h);
         out.errEarly = a; out.errLate = c2;
+    }
+    static double[] weights(int n, double half) { double[] w = new double[n]; for (int k = 0; k < n; k++) w[k] = Math.pow(0.5, (n - 1 - k) / half); return w; }
+    /** Sequential adaptive-conformal run from the 11th error on: {mean interval score, final alpha, hits, tested}. Fills log[k][3] with 1/0 when given. */
+    static double[] band(double[] e, double[] neg, double half, double gamma, List<double[]> log) {
+        int n = e.length; double al = 0.2, sc = 0; int hit = 0, tested = 0;
+        for (int k = 10; k < n; k++) {
+            double t = Math.max(0.01, Math.min(0.45, al / 2)), w[] = weights(k, half), hi = Analytics.wquantile(Arrays.copyOf(e, k), w, 1 - t), lo = -Analytics.wquantile(Arrays.copyOf(neg, k), w, 1 - t);
+            boolean in = e[k] <= hi && e[k] >= lo; tested++; if (in) hit++; if (log != null) log.get(k)[3] = in ? 1 : 0;
+            sc += (hi - lo) + 10 * (Math.max(0, lo - e[k]) + Math.max(0, e[k] - hi)); al = Math.max(0.02, Math.min(0.6, al + gamma * (0.2 - (in ? 0 : 1))));
+        }
+        return tested < 3 ? null : new double[]{sc / tested, al, hit, tested};
     }
 
     /** Does mobile data cost extra? drain = (off + offM*mob)*h_off + (on + onM*mob)*h_on, non-negative, day-block bootstrap; reported only when mobile and non-mobile time are both well represented and the range clears zero. */
