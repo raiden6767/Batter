@@ -487,30 +487,6 @@ final class Insights {
         }
     }
 
-    /**
-     * "4.2 %/h · ~15 h left": drain over the last 3 h of unplugged samples (same boot, no charging, needs a drop of 3+ points), and the time left from the personal
-     * model (rates by screen state, your usual screen-on share for each hour, self-correction) when it has learned enough; otherwise the plain "at this rate" figure.
-     */
-    static String liveLine(List<Db.S> recent, Db.S last, String rates, String fon, double bias) {
-        if (recent == null || last == null || last.plug != 0) return null;
-        Db.S first = null;
-        for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if (s.plug != 0 || s.boot != last.boot || s.wall < last.wall - 3 * H) break; first = s; }
-        if (first == null || first == last) return null;
-        double h = (last.el - first.el) / (double) H, drop = first.lvl - last.lvl;
-        if (h < 0.4 || drop < 3) return null;
-        double rate = drop / h;
-        try {
-            String[] rt = rates == null ? new String[0] : rates.split(","), fo = fon == null ? new String[0] : fon.split(",");
-            if (rt.length == 2 && fo.length == 24) {
-                double[] f = new double[24]; double fb = 0; for (int i = 0; i < 24; i++) { f[i] = Double.parseDouble(fo[i]); fb += f[i] / 24; }
-                Calendar c = Calendar.getInstance(); c.setTimeInMillis(last.wall);
-                double t = Analytics.runtime(last.lvl, Double.parseDouble(rt[0]), Double.parseDouble(rt[1]), f, fb, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), 1) * (1 + Math.max(-0.4, Math.min(0.6, bias)));
-                return String.format(Locale.US, "%.1f %%/h · ~%s left (your usual day)", rate, Ui.dur(t));
-            }
-        } catch (RuntimeException ignored) { }
-        return String.format(Locale.US, "%.1f %%/h · %s at this rate", rate, Ui.dur(last.lvl / rate));
-    }
-
     /** Plain-text battery report to share (e.g. when selling the phone). */
     static String summary(Report r) {
         StringBuilder b = new StringBuilder("Battery report (Batter)\n");
@@ -554,7 +530,7 @@ final class Insights {
         if (cw.size() >= 5) r.chargeW = Analytics.median(arr(cw));
         if (!Double.isNaN(r.fit.on) && !Double.isNaN(r.fit.off) && r.hours >= r.learnNeed) { // lightweight state for the sampler (it must not run a full analysis)
             StringBuilder fo = new StringBuilder(); for (int h = 0; h < 24; h++) fo.append(Double.isNaN(r.f24[h]) ? r.fallbackOn : r.f24[h]).append(h < 23 ? "," : "");
-            P.put(ctx, "rates", r.fit.on + "," + r.fit.off); P.put(ctx, "fon", fo.toString()); P.put(ctx, "mbias", r.back != null && r.back.nT >= 10 ? (long) (1000 * r.back.learnB) : 0L);
+            P.put(ctx, "rates", r.fit.on + "," + r.fit.off); P.put(ctx, "fon", fo.toString());
         }
         r.last = db.last(); r.nSamples = db.count(); r.since = P.l(ctx, "since", now);
 
@@ -595,6 +571,7 @@ final class Insights {
         recommend(ctx, r, db);
         outcomes(r, db, now);
         plan(r);
+        if (r.hours >= r.learnNeed && !Double.isNaN(r.fit.on) && !Double.isNaN(r.fit.off)) Extras.saveLive(ctx, r);
         return r;
     }
 
@@ -913,6 +890,13 @@ final class Insights {
         if (now - P.l(ctx, "alertChk", 0) < 3 * H) return;
         P.put(ctx, "alertChk", now);
         Report r = get(ctx);
+        if (r.plan != null && r.last != null && r.last.plug == 0 && r.plan.hi < 10 && now - P.l(ctx, "lowT", 0) >= 20 * H) {
+            P.put(ctx, "lowT", now);
+            NotificationManager nm0 = ctx.getSystemService(NotificationManager.class);
+            nm0.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));
+            nm0.notify(4, new Notification.Builder(ctx, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("You may run low before your usual charge")
+                    .setContentText(String.format(Locale.US, "Expect about %.0f%% by %02d:00 (%.0f–%.0f%%). Charging earlier or easing off the screen avoids it.", r.plan.mid, r.plan.hour, r.plan.lo, r.plan.hi)).setAutoCancel(true).build());
+        }
         if (r.anom == null || !r.anom.flag || now - P.l(ctx, "alertT", 0) < 12 * H) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("alerts", "Drain alerts", NotificationManager.IMPORTANCE_DEFAULT));

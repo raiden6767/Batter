@@ -3,7 +3,10 @@ package com.batter.inspector;
 import static org.junit.Assert.*;
 import java.util.*;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
 
+@RunWith(RobolectricTestRunner.class)
 public class ExtrasTest {
     static final Units U = new Units(1000, 1, 1000);
     static Db.S s(long wall, long el, double lvl, int plug, int tempTenths, long chgUah, long mv) {
@@ -49,17 +52,37 @@ public class ExtrasTest {
         assertEquals("on", Extras.lastValue(log.toString(), "dark mode")); assertNull(Extras.lastValue("", "dark mode"));
     }
 
-    @Test public void liveLineAndSummaryAndTripPlan() {
+    static Extras.Live live() {
+        Extras.Live L = new Extras.Live(); L.on = 12; L.off = 0.5; L.fb = 0.1; L.ok = true; L.plugH = 23; L.share = 0.3; L.onX = 3; L.offX = 0.3;
+        for (int k = 0; k < 2; k++) for (int i = 0; i < 24; i++) L.fw[k][i] = i < 8 ? 0.02 : 0.2;
+        L.app.put("com.insta", 14.0); return L;
+    }
+    static List<Db.S> rec(long now, int plug, double startLvl, double perStep) {
+        List<Db.S> rec = new ArrayList<>(); for (int i = 0; i <= 4; i++) rec.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, startLvl + i * perStep, plug, 300, 0, 3800)); return rec;
+    }
+
+    @Test public void notificationLinesUseTheModelAppRateChargePlanAndNetwork() {
+        long now = System.currentTimeMillis(); List<Db.S> r = rec(now, 0, 66, -3); Db.S last = r.get(4); last.scr = 1; last.top = "com.insta"; last.net = 1;
+        List<String> a = Extras.lines(live(), r, last, p -> "Instagram");
+        assertTrue(a.toString(), a.size() >= 2 && a.get(0).startsWith("6.0 %/h · ~") && a.get(0).endsWith("left"));
+        assertTrue(a.get(1), a.get(1).startsWith("Instagram: ~14 %/h"));
+        last.net = 2; List<String> b = Extras.lines(live(), r, last, p -> "Instagram"); assertNotEquals("mobile data changes the estimate", a.get(0), b.get(0));
+        last.scr = 0; assertEquals(1, Extras.lines(live(), r, last, p -> p).stream().filter(x -> x.contains("%/h")).count() - Extras.lines(live(), r, last, p -> p).stream().filter(x -> x.contains("Instagram")).count());
+        Extras.Live noModel = new Extras.Live(); List<String> c = Extras.lines(noModel, r, last, p -> p); assertEquals(1, c.size()); assertTrue(c.get(0), c.get(0).contains("at this rate"));
+        List<Db.S> flat = rec(now, 0, 66, 0); assertTrue(Extras.lines(live(), flat, flat.get(4), p -> p).isEmpty()); // no drop: nothing to say
+        assertTrue(Extras.lines(live(), null, last, p -> p).isEmpty());
+    }
+
+    @Test public void chargingLineAndSavedStateRoundTrip() {
+        long now = System.currentTimeMillis(); List<Db.S> r = rec(now, 1, 40, 4); // +8 %/h
+        List<String> a = Extras.lines(live(), r, r.get(4), p -> p); assertEquals(1, a.size()); assertTrue(a.get(0), a.get(0).startsWith("+8 %/h") && a.get(0).contains("80% in"));
+        List<Db.S> still = rec(now, 1, 40, 0); assertTrue(Extras.lines(live(), still, still.get(4), p -> p).isEmpty());
+        android.content.Context ctx = org.robolectric.RuntimeEnvironment.getApplication(); // garbage in the pref must never throw
+        P.put(ctx, "live", "garbage|x|"); assertFalse(Extras.loadLive(ctx).ok);
+    }
+
+    @Test public void summaryAndTripPlan() {
         Insights.Report r = new Insights.Report(); long now = 1_700_000_000_000L; r.now = now;
-        List<Db.S> rec = new ArrayList<>(); for (int i = 0; i <= 4; i++) rec.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, 66 - i * 3, 0, 300, 0, 3800)); // 3 points per 30 min = 6 %/h
-        Db.S last = rec.get(4); String line = Insights.liveLine(rec, last, "", "", 0); assertNotNull(line); assertTrue(line, line.startsWith("6.0 %/h") && line.contains("at this rate"));
-        assertTrue(line, line.contains("9 h 0 min") || line.contains("9 h"));
-        StringBuilder fon = new StringBuilder(); for (int i = 0; i < 24; i++) fon.append(i < 8 ? 0.02 : 0.2).append(i < 23 ? "," : "");
-        String pm = Insights.liveLine(rec, last, "12,0.5", fon.toString(), 0); assertNotNull(pm); assertTrue(pm, pm.contains("your usual day") && pm.startsWith("6.0 %/h"));
-        String pm2 = Insights.liveLine(rec, last, "12,0.5", fon.toString(), 0.5); assertNotEquals(pm, pm2); assertNotNull(Insights.liveLine(rec, last, "garbage", "x", 0));
-        Db.S plugged = s(now, 1_000_000L + 4 * 1800000L, 54, 1, 300, 0, 3800); assertNull(Insights.liveLine(rec, plugged, "", "", 0));
-        List<Db.S> flat = new ArrayList<>(); for (int i = 0; i <= 4; i++) flat.add(s(now - (4 - i) * 1800000L, 1_000_000L + i * 1800000L, 66, 0, 300, 0, 3800)); assertNull("no drop: no estimate", Insights.liveLine(flat, flat.get(4), "", "", 0));
-        assertNull(Insights.liveLine(null, last, "", "", 0));
         assertTrue(Insights.summary(r).startsWith("Battery report"));
         assertNull("still learning: no trip plan", Insights.plan2(r, 8, 1));
     }

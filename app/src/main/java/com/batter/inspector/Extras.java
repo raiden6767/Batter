@@ -139,4 +139,63 @@ final class Extras {
         nm.notify(3, new android.app.Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_stat).setContentTitle("Battery at " + Math.round(s.lvl) + "%")
                 .setContentText("You can unplug now. Staying above " + lim + "% adds a little wear.").setAutoCancel(true).build());
     }
+
+    // ------------------------------------------------------------------ live notification state
+    /** What the notification needs from the analysis, saved after each analysis so the sampler never has to run one. */
+    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); boolean ok; }
+
+    static void saveLive(Context c, Insights.Report r) {
+        StringBuilder b = new StringBuilder();
+        b.append(r.fit.on).append(',').append(r.fit.off).append(',').append(r.fallbackOn).append(',').append(r.back != null && r.back.nT >= 10 ? r.back.learnB : 0);
+        boolean net = r.net != null && r.net.ok; b.append(',').append(net ? r.net.offExtra : 0).append(',').append(net ? r.net.onExtra : 0).append(',').append(net ? r.net.mobileShare : 0);
+        Insights.Habits h = r.habits; b.append(',').append(h.hour >= 0 && h.n >= 3 && h.hourShare >= 0.35 * h.n ? h.hour : -1).append('|');
+        for (int k = 0; k < 2; k++) for (int i = 0; i < 24; i++) b.append(r.fw[k][i]).append(i < 23 || k == 0 ? "," : "");
+        b.append('|'); boolean first = true;
+        for (Insights.AppA a : r.apps) if (a.rate >= 1 && a.pkg.indexOf('=') < 0 && a.pkg.indexOf(',') < 0) { b.append(first ? "" : ",").append(a.pkg).append('=').append(a.rate); first = false; }
+        P.put(c, "live", b.toString());
+    }
+
+    static Live loadLive(Context c) {
+        Live L = new Live();
+        try {
+            String[] sec = P.s(c, "live").split("\\|", -1); if (sec.length < 3) return L;
+            String[] h = sec[0].split(","); L.on = Double.parseDouble(h[0]); L.off = Double.parseDouble(h[1]); L.fb = Double.parseDouble(h[2]); L.bias = Double.parseDouble(h[3]);
+            L.offX = Double.parseDouble(h[4]); L.onX = Double.parseDouble(h[5]); L.share = Double.parseDouble(h[6]); L.plugH = Integer.parseInt(h[7]);
+            String[] f = sec[1].split(","); if (f.length != 48) return L; for (int i = 0; i < 48; i++) L.fw[i / 24][i % 24] = Double.parseDouble(f[i]);
+            if (!sec[2].isEmpty()) for (String a : sec[2].split(",")) { int e = a.lastIndexOf('='); if (e > 0) L.app.put(a.substring(0, e), Double.parseDouble(a.substring(e + 1))); }
+            L.ok = !Double.isNaN(L.on) && !Double.isNaN(L.off) && L.on > 0 && L.off >= 0;
+        } catch (RuntimeException e) { L.ok = false; }
+        return L;
+    }
+
+    /**
+     * Notification lines. Unplugged: [0] recent drain (last 3 h, needs a 3+ point drop) and time left from the personal model (weekday/weekend rhythm,
+     * mobile-data effect, self-correction), else "at this rate"; then, if the screen is on in an app Batter has priced, that app's rate; then the
+     * level expected at the usual plug-in hour. Charging: speed over the last 90 min and time to 80% / full. Empty when there is not enough data.
+     */
+    static List<String> lines(Live L, List<Db.S> recent, Db.S last, java.util.function.Function<String, String> label) {
+        List<String> out = new ArrayList<>(); if (recent == null || last == null) return out;
+        Calendar c = Calendar.getInstance(); c.setTimeInMillis(last.wall); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
+        boolean plugged = last.plug != 0; Db.S first = null;
+        for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if ((s.plug != 0) != plugged || s.boot != last.boot || s.wall < last.wall - (plugged ? 90 : 180) * 60000L) break; first = s; }
+        if (first == null || first == last) return out;
+        double h = (last.el - first.el) / (double) H;
+        if (plugged) {
+            double rise = last.lvl - first.lvl; if (h < 0.15 || rise < 2) return out; double rate = rise / h;
+            String t80 = last.lvl < 80 ? "80% in ~" + Ui.dur((80 - last.lvl) / rate) + " · " : "";
+            out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s (slows near the top)", rate, t80, Ui.dur(Math.max(0, 80 - last.lvl) / rate + (100 - Math.max(80, last.lvl)) / (rate * 0.5)))); return out;
+        }
+        double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return out; double rate = drop / h;
+        double on = L.on, off = L.off;
+        if (L.ok && (last.net == 1 || last.net == 2)) { double m = last.net == 2 ? 1 : 0; on = Math.max(0.1, on + (m - L.share) * L.onX); off = Math.max(0, off + (m - L.share) * L.offX); }
+        if (L.ok) out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
+        else out.add(String.format(Locale.US, "%.1f %%/h · %s at this rate", rate, Ui.dur(last.lvl / rate)));
+        Double ar = last.scr == 1 && last.top != null ? L.app.get(last.top) : null;
+        if (ar != null) out.add(String.format(Locale.US, "%s: ~%.0f %%/h · %s if you stay in it", label.apply(last.top), ar, Ui.dur(last.lvl / ar)));
+        if (L.ok && L.plugH >= 0) {
+            double dh = L.plugH - (hr + mi / 60.0); if (dh <= 0.25) dh += 24;
+            if (dh <= 20) { double lv = Analytics.levelAfter(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, dh, 1); out.add(String.format(Locale.US, "%s≈ %.0f%% at your usual %02d:00 charge", lv < 10 ? "Low: " : "", lv, L.plugH)); }
+        }
+        return out;
+    }
 }
