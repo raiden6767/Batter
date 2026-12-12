@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
                 small(pc, "Experimental: parsed from `dumpsys`, whose format varies by phone.");
             });
         }
-        final LinearLayout list = card(null); line(list, "Loading…", Ui.DIM);
+        final LinearLayout list = card(null); line(list, "Loading… Tap an app to open its Force stop screen.", Ui.DIM);
         final Extras.Live live = Extras.loadLive(this);
         bg(() -> Usage.top24h(this, 30), l -> {
             list.removeAllViews(); if (l.isEmpty()) { line(list, "No app usage recorded yet.", Ui.DIM); return; }
@@ -464,6 +464,22 @@ public class MainActivity extends Activity {
                 box.setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); list.addView(box);
             }
         });
+    }
+    /** Plain-English checkup: health, heat, tracking coverage, and one thing to do. Also the charge log. */
+    void checkup(Insights.Report r) {
+        Sys.Health h = Sys.health(this); double hp = h.pct();
+        List<Db.Ev> gp = new ArrayList<>(); double cov = Db.get(this).coverage(System.currentTimeMillis(), 7, gp);
+        int hot = 0; for (String x : P.s(this, "heatlog").split(";")) if (x.length() > 0) hot++;
+        String tip = hot >= 10 ? "Heat is your biggest risk. Check the hot-moment causes under Insights." : !Double.isNaN(hp) && hp < 80 ? "Capacity is below 80%. Expect shorter days; avoid charging to 100% and heat." : cov < 0.9 ? "Batter missed data. Allow unrestricted battery use so estimates stay accurate." : "Nothing to fix. Avoid long stays at 100% and keep it cool.";
+        LinearLayout c = fold("Battery checkup", (Double.isNaN(hp) ? "" : String.format(Locale.US, "%.0f%% health · ", hp)) + hot + " hot moments");
+        if (!Double.isNaN(hp)) Ui.row(this, c, "Health", String.format(Locale.US, "%.0f%% of design", hp), hp < 80 ? Ui.WARN : Ui.TXT);
+        Ui.row(this, c, "Hot moments logged", String.valueOf(hot), hot >= 10 ? Ui.WARN : Ui.TXT);
+        Ui.row(this, c, "Tracked, last 7 days", String.format(Locale.US, "%.0f%%", cov * 100), cov < 0.9 ? Ui.WARN : Ui.TXT);
+        line(c, tip, Ui.TXT);
+        List<Db.Sess> cs = Db.get(this).sessions(System.currentTimeMillis() - 30 * 86400000L, 1); java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
+        if (!cs.isEmpty()) small(c, "Charging log, newest first:");
+        for (int i = cs.size() - 1, k = 0; i >= 0 && k < 10; i--, k++) { Db.Sess x = cs.get(i); if (x.t1 <= x.t0) { k--; continue; }
+            Ui.row(this, c, f.format(new Date(x.t0)), String.format(Locale.US, "%.0f→%.0f%% · %s%s", x.l0, x.l1, Ui.dur((x.t1 - x.t0) / 3.6e6), x.tmax != Db.NA ? String.format(Locale.US, " · %.0f °C", x.tmax / 10.0) : ""), Ui.TXT); }
     }
     void budgetCard(Insights.Report r) {
         long bh = P.l(this, "budgetH", -1); if (bh < 0 || r.last == null || r.last.plug != 0) return;
@@ -749,6 +765,7 @@ public class MainActivity extends Activity {
         for (String[] x : st) Ui.row(this, c, x[0], x[1], Ui.TXT);
         small(c, "Read live from Android when you open this. Nothing is stored.");
         Sys.Health sh = Sys.health(this); double sp = sh.pct();
+        checkup(r);
         c = fold("Battery health sources", Double.isNaN(sp) && sh.cycles < 0 ? "Not reported by this phone" : (Double.isNaN(sp) ? "" : String.format(Locale.US, "%.0f%% of design", sp)) + (sh.cycles > 0 ? (Double.isNaN(sp) ? "" : " · ") + sh.cycles + " cycles" : ""));
         if (sh.soh > 0) Ui.row(this, c, "State of health (Android)", sh.soh + "%", Ui.TXT);
         if (!Double.isNaN(sh.designMah)) { Ui.row(this, c, "Design capacity", String.format(Locale.US, "%.0f mAh", sh.designMah), Ui.TXT); Ui.row(this, c, "Full-charge capacity", String.format(Locale.US, "%.0f mAh", sh.fullMah), Ui.TXT); }
@@ -784,7 +801,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.33");
+        small(this.card(null), "Batter 2.34");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

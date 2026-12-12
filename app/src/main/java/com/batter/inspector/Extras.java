@@ -150,6 +150,14 @@ final class Extras {
         nm.notify(3, n);
     }
 
+    /** Hot (45 °C+, at most every 30 min) and low (15%, once per discharge) alerts. Called from the sampler. */
+    static void hotLow(Context c, Db.S s) {
+        if (s == null) return;
+        if (s.temp != Db.NA && s.temp >= 450 && s.wall - P.l(c, "hotT", 0) >= 30 * 60000L && mayNotify(c, "hot")) { P.put(c, "hotT", s.wall); note(c, 11, "Phone is hot: " + String.format(Locale.US, "%.1f °C", s.temp / 10.0), s.plug != 0 ? "Heat ages the battery. Unplug or take it off a soft surface." : "Close heavy apps and keep it out of the sun."); }
+        if (s.plug != 0 || s.lvl > 20) { P.put(c, "lowDone", false); return; }
+        if (s.lvl <= 15 && !P.b(c, "lowDone", false) && mayNotify(c, "lowp")) { P.put(c, "lowDone", true); note(c, 12, "Battery at " + Math.round(s.lvl) + "%", "Time to plug in."); }
+    }
+
     // ------------------------------------------------------------------ live notification state
     /** What the notification needs from the analysis, saved after each analysis so the sampler never has to run one. */
     static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(), lf = {1, 1, 1, 1}; double cold = Double.NaN; boolean ok; }
@@ -216,7 +224,7 @@ final class Extras {
 
     // ------------------------------------------------------------------ alert switches, quiet hours, helper
     static final String[][] ALERTS = {{"low", "Low before usual charge"}, {"anom", "Unusual standby drain"}, {"chg", "Charge-limit alert"}, {"rep", "Charge report on unplug"},
-            {"app", "App behaviour changes"}, {"rcpt", "Nightly receipt"}, {"recal", "Gauge recalibration steps"}, {"cap", "Capacity milestones"}, {"health", "Batter missed data"}};
+            {"app", "App behaviour changes"}, {"rcpt", "Nightly receipt"}, {"recal", "Gauge recalibration steps"}, {"cap", "Capacity milestones"}, {"health", "Batter missed data"}, {"hot", "Phone running hot"}, {"lowp", "Battery low (15%)"}};
     /** False when this alert type is switched off, or quiet hours (22:00-07:00) are on and it is night. */
     static boolean mayNotify(Context c, String key) {
         if (!P.b(c, "al_" + key, true)) return false;
