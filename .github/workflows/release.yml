@@ -1,8 +1,12 @@
 name: Release
-# Push a tag like v2.38 to publish a GitHub release with the APK attached. The app's daily update check reads it.
+# Every merge to main whose app/build.gradle has a versionName without a release yet gets one:
+# the workflow builds the APK, tags v<versionName> on that commit and publishes the release with the APK attached.
+# The app's daily update check reads the newest release.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [app/build.gradle]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -10,17 +14,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - id: v
+        run: |
+          V=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle | head -1)
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" > /dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.v.outputs.exists != 'true'
+        uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
+      - if: steps.v.outputs.exists != 'true'
+        uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - run: |
+      - if: steps.v.outputs.exists != 'true'
+        run: |
           SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
           yes | "$SM" --licenses > /dev/null || true
           "$SM" "platforms;android-35" "build-tools;35.0.0"
-      - run: gradle :app:assembleRelease
-      - run: |
-          cp app/build/outputs/apk/release/app-release.apk "Batter-${GITHUB_REF_NAME}.apk"
-          gh release create "$GITHUB_REF_NAME" "Batter-${GITHUB_REF_NAME}.apk" --title "Batter ${GITHUB_REF_NAME#v}" --generate-notes
+          gradle :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "Batter-${{ steps.v.outputs.tag }}.apk"
+          gh release create "${{ steps.v.outputs.tag }}" "Batter-${{ steps.v.outputs.tag }}.apk" --target "$GITHUB_SHA" --title "Batter ${{ steps.v.outputs.tag }}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
