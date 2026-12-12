@@ -41,7 +41,7 @@ public class Widget extends AppWidgetProvider {
         if (ids.length == 0 && big.length == 0) return;
         String[] t = summary(c); PendingIntent open = PendingIntent.getActivity(c, 5, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         if (ids.length > 0) { RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget); v.setTextViewText(R.id.w_main, t[0]); v.setTextViewText(R.id.w_sub, t[1]); v.setOnClickPendingIntent(R.id.w_root, open); m.updateAppWidget(ids, v); }
-        if (big.length > 0) { RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_large); v.setTextViewText(R.id.w_main, t[0]); v.setTextViewText(R.id.w_sub, t[1]); v.setImageViewBitmap(R.id.w_chart, chart(c)); v.setOnClickPendingIntent(R.id.w_root, open); m.updateAppWidget(big, v); }
+        if (big.length > 0) { RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_large); boolean hib = !Hibernate.list(c).isEmpty(); v.setViewVisibility(R.id.w_hib, hib ? android.view.View.VISIBLE : android.view.View.GONE); v.setOnClickPendingIntent(R.id.w_hib, PendingIntent.getBroadcast(c, 6, new Intent(c, PowerReceiver.class).setAction(PowerReceiver.HIB), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)); v.setTextViewText(R.id.w_main, t[0]); v.setTextViewText(R.id.w_sub, t[1]); v.setImageViewBitmap(R.id.w_chart, chart(c)); v.setOnClickPendingIntent(R.id.w_root, open); m.updateAppWidget(big, v); }
     }
 
     @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { Collector.IO.execute(() -> update(c)); }

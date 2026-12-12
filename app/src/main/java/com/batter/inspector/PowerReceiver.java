@@ -6,7 +6,7 @@ import android.content.Intent;
 
 /** Free, system-delivered triggers: plug/unplug, low battery, boot, app update. Costs nothing between events. */
 public class PowerReceiver extends BroadcastReceiver {
-    static final String WD = "com.batter.inspector.WATCHDOG";
+    static final String WD = "com.batter.inspector.WATCHDOG", HIB = "com.batter.inspector.HIBERNATE";
     /** Backup heartbeat: an inexact, Doze-tolerant alarm every ~30 min that re-arms the job and restarts the service if the phone's battery manager killed them. */
     static void arm(Context c) {
         try {
@@ -18,6 +18,7 @@ public class PowerReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context c, Intent i) {
         final Context app = c.getApplicationContext();
+        if (HIB.equals(i.getAction())) { int n = Hibernate.kill(app); android.widget.Toast.makeText(app, n + " apps asked to stop in the background", android.widget.Toast.LENGTH_SHORT).show(); return; } // widget button
         arm(app);
         final BroadcastReceiver.PendingResult r = goAsync();
         final String a = i.getAction() == null ? "" : i.getAction();

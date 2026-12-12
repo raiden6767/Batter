@@ -441,7 +441,24 @@ public class MainActivity extends Activity {
         if (!Usage.has(this)) { LinearLayout c = card("Usage access is off"); line(c, "Turn it on to see which apps you use.", Ui.TXT); Ui.btnIn(this, c, "Grant usage access", () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS, null)); return; }
         LinearLayout nc = card("Who wakes your screen");
         if (!Sys.listening(this)) { line(nc, "Optional: let Batter count notifications per app (the number only; it never reads what they say). Frequent ones keep waking the screen.", Ui.TXT); Ui.btnIn(this, nc, "Allow notification counts", () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))); }
-        else { Map<String, Long> m = Sys.parseCounts(P.s(this, "ntf")); if (m.isEmpty()) line(nc, "Counting from now. Check back later today.", Ui.DIM); int k = 0; for (Map.Entry<String, Long> e : Sys.parseCounts(Sys.join(m)).entrySet()) { if (k++ >= 6) break; Ui.row(this, nc, Usage.label(this, e.getKey()), e.getValue() + " today", Ui.TXT); } }
+        else {
+            Map<String, Long> m = Sys.parseCounts(P.s(this, "ntf")); if (m.isEmpty()) line(nc, "Counting from now. Check back later today.", Ui.DIM);
+            Calendar d0 = Calendar.getInstance(); d0.set(Calendar.HOUR_OF_DAY, 0); d0.set(Calendar.MINUTE, 0); d0.set(Calendar.SECOND, 0); Map<String, Long> op = Usage.opens(this, d0.getTimeInMillis(), System.currentTimeMillis()); int k = 0, muted = 0;
+            for (Map.Entry<String, Long> e : Sys.parseCounts(Sys.join(m)).entrySet()) {
+                if (k++ >= 6) break; final String pk = e.getKey(); long n = e.getValue(), o = op.containsKey(pk) ? op.get(pk) : 0; boolean ignored = n >= 10 && n >= 5 * Math.max(1, o); if (ignored) muted++;
+                LinearLayout rw = Ui.row(this, nc, Usage.label(this, pk), n + " notifications · opened " + o + (o == 1 ? " time" : " times"), ignored ? Ui.WARN : Ui.TXT);
+                rw.setOnClickListener(v -> { try { startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pk)); } catch (Exception x) { open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pk); } });
+            }
+            small(nc, muted > 0 ? "Orange: many notifications, almost never opened. Tap one to mute it." : "Tap an app to change its notifications.");
+        }
+        final LinearLayout dc = card("Unused but busy"); line(dc, "Looking…", Ui.DIM);
+        bg(() -> Usage.dormant(this, 7), dl -> {
+            dc.removeAllViews(); dc.addView(Ui.dtv(this, "Unused but busy", 20, Ui.TXT));
+            if (dl.isEmpty()) { line(dc, "No app you have not opened for a week is moving data in the background.", Ui.DIM); return; }
+            for (int i = 0; i < Math.min(6, dl.size()); i++) { final String pk = (String) dl.get(i)[0]; long dd = (Long) dl.get(i)[1], by = (Long) dl.get(i)[2];
+                Ui.row(this, dc, Usage.label(this, pk), (dd < 0 ? "not opened in 45+ days" : "not opened in " + dd + " days") + " · " + (by >= 1_000_000_000L ? String.format(Locale.US, "%.1f GB", by / 1e9) : by / 1_000_000 + " MB") + " today", Ui.WARN).setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pk)); }
+            small(dc, "Tap one, then Battery, then Restricted, or uninstall it if you do not need it.");
+        });
         hibCard();
         if (Extras.canDump(this)) {
             final LinearLayout pc = card("Per-app power and alarms"); line(pc, "Reading…", Ui.DIM);
@@ -449,7 +466,7 @@ public class MainActivity extends Activity {
                 pc.removeAllViews(); pc.addView(Ui.dtv(this, "Per-app power and alarms", 20, Ui.TXT));
                 @SuppressWarnings("unchecked") List<Object[]> pw = (List<Object[]>) o[0], al = (List<Object[]>) o[1]; android.content.pm.PackageManager pm = getPackageManager();
                 if (pw.isEmpty()) line(pc, "Your phone did not share per-app power. That is normal on some phones.", Ui.DIM);
-                for (int i = 0; i < Math.min(6, pw.size()); i++) { String u = (String) pw.get(i)[0], nm = u; try { String[] pk = pm.getPackagesForUid(Sys.uid(u)); if (pk != null && pk.length > 0) nm = Usage.label(this, pk[0]); } catch (Exception ignored) { } Ui.row(this, pc, nm, String.format(Locale.US, "%.0f mAh", (Double) pw.get(i)[1]), Ui.TXT); }
+                for (int i = 0; i < Math.min(6, pw.size()); i++) { String u = (String) pw.get(i)[0], nm = u; try { String[] pk = pm.getPackagesForUid(Sys.uid(u)); if (pk != null && pk.length > 0) nm = Usage.label(this, pk[0]); } catch (Exception ignored) { } Ui.row(this, pc, nm, String.format(Locale.US, "%.0f mAh", (Double) pw.get(i)[1]) + (pw.get(i).length > 2 && !((String) pw.get(i)[2]).isEmpty() ? " · " + pw.get(i)[2] : ""), Ui.TXT); }
                 if (!al.isEmpty()) { small(pc, "Most alarm wake-ups since boot:"); for (int i = 0; i < Math.min(5, al.size()); i++) Ui.row(this, pc, Usage.label(this, (String) al.get(i)[0]), al.get(i)[1] + " wake-ups", Ui.TXT); }
                 small(pc, "Experimental: parsed from `dumpsys`, whose format varies by phone.");
             });
@@ -862,7 +879,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.44");
+        small(this.card(null), "Batter 2.45");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
