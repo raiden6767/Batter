@@ -23,9 +23,10 @@ public class Updater extends BroadcastReceiver {
         return false;
     }
     /** Daily check from the sampler. Stores "tag|apkUrl|notes" in prefs "upd" when newer. Never throws. */
-    static void maybe(Context c) {
+    static void maybe(Context c) { maybe(c, 86400000L); }
+    static void maybe(Context c, long gap) {
         long now = System.currentTimeMillis();
-        if (!P.b(c, "updCheck", true) || now - P.l(c, "updT", 0) < 86400000L) return;
+        if (!P.b(c, "updCheck", true) || now - P.l(c, "updT", 0) < gap) return;
         P.put(c, "updT", now);
         try {
             String j = get(API); Matcher t = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").matcher(j), u = Pattern.compile("\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"").matcher(j);

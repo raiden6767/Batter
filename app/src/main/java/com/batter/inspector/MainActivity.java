@@ -24,7 +24,7 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 public class MainActivity extends Activity {
-    static final String[] TABS = {"Now", "History", "Apps", "Insights", "Device"};
+    static final String[] TABS = {"Now", "History", "Apps", "Insights", "Settings"};
     LinearLayout content, nav; ScrollView scroll; final Handler h = new Handler(Looper.getMainLooper());
     int tab = 0, gen = 0; BroadcastReceiver rx;
     Insights.Report rep; int histHours = 24;
@@ -57,7 +57,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        Collector.IO.execute(() -> { Collector.sample(this, Collector.UI); SampleJob.ensure(this); Trial.applySelf(this); }); // queued ahead of any report build (single IO thread)
+        Collector.IO.execute(() -> { Collector.sample(this, Collector.UI); SampleJob.ensure(this); Trial.applySelf(this); Updater.maybe(this, 3600000L); runOnUiThread(this::updatePopup); }); // queued ahead of any report build (single IO thread)
         PowerReceiver.arm(this);
         if (P.b(this, "reliable", false)) MonitorService.start(this, 0);
         select(tab, true); h.postDelayed(liveTick, 3000);
@@ -483,6 +483,17 @@ public class MainActivity extends Activity {
         for (int i = cs.size() - 1, k = 0; i >= 0 && k < 10; i--, k++) { Db.Sess x = cs.get(i); if (x.t1 <= x.t0) { k--; continue; }
             Ui.row(this, c, f.format(new Date(x.t0)), String.format(Locale.US, "%.0f→%.0f%% · %s%s", x.l0, x.l1, Ui.dur((x.t1 - x.t0) / 3.6e6), x.tmax != Db.NA ? String.format(Locale.US, " · %.0f °C", x.tmax / 10.0) : ""), Ui.TXT); }
     }
+    boolean popped;
+    /** Asks once per app open (and not again for a day after "Later") when a newer GitHub release is known. */
+    void updatePopup() {
+        String[] u = P.s(this, "upd").split("\\|"); if (u.length != 2 || popped || isFinishing()) return;
+        try { if (!Updater.newer(u[0], getPackageManager().getPackageInfo(getPackageName(), 0).versionName)) return; } catch (Exception e) { return; }
+        if (System.currentTimeMillis() - P.l(this, "updSnooze", 0) < 86400000L) return;
+        popped = true; final String url = u[1];
+        new AlertDialog.Builder(this).setTitle("Update available").setMessage("Batter " + u[0].replaceAll("^v", "") + " is out. Update now? Android will ask you to confirm, and your data stays.")
+            .setPositiveButton("Update", (d, w) -> { Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show(); bg(() -> Updater.install(this, url), err -> { if (err != null) Toast.makeText(this, "Update failed: " + err, Toast.LENGTH_LONG).show(); }); })
+            .setNegativeButton("Later", (d, w) -> P.put(this, "updSnooze", System.currentTimeMillis())).show();
+    }
     void updateCard() {
         String[] u = P.s(this, "upd").split("\\|"); final boolean on = P.b(this, "updCheck", true);
         LinearLayout c = fold("Updates", u.length == 2 ? u[0] + " available" : on ? "Checks GitHub daily" : "Check is off");
@@ -744,7 +755,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ DEVICE
     void device() {
-        title("Device", null);
+        title("Settings", null);
         final LinearLayout ph = card("Loading"); line(ph, "Reading…", Ui.DIM);
         report(r -> { content.removeView(ph); fillDevice(r); });
     }
@@ -847,7 +858,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.39");
+        small(this.card(null), "Batter 2.40");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
