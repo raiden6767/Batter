@@ -73,4 +73,16 @@ public class FeaturesTest {
         assertTrue(Updater.newer("v2.38", "2.37")); assertTrue(Updater.newer("2.10", "2.9")); assertTrue(Updater.newer("3.0", "2.99"));
         assertFalse(Updater.newer("v2.37", "2.37")); assertFalse(Updater.newer("2.36", "2.37"));
     }
+
+    @Test public void powerBreakdownNamesTheBiggestComponentsAndFailsSoft() {
+        String bs = "Estimated power use (mAh):\n  Uid u0a54: 80.2 ( cpu=8.0 wifi=4.0 gps=48.0 mobile_radio=20.0 screen=0.2 )\n  Uid u0a60: 10.0\n\n";
+        List<Object[]> p = Sys.parsePower(bs); assertEquals(2, p.size());
+        assertEquals("GPS 60%, cellular radio 25%", p.get(0)[2]); assertEquals("", p.get(1)[2]);
+        assertTrue(Sys.parsePower("nothing useful").isEmpty());
+    }
+    @Test public void chargePolicyAndDormantFailSoft() {
+        assertNull(Sys.chargePolicy(-1)); assertTrue(Sys.chargePolicy(3).contains("Long-life")); assertEquals("Normal", Sys.chargePolicy(1));
+        android.content.Context c = androidx.test.core.app.ApplicationProvider.getApplicationContext();
+        assertNotNull(Usage.dormant(c, 7)); assertNotNull(Usage.opens(c, 0, System.currentTimeMillis())); // no usage access in the test: empty, never a crash
+    }
 }

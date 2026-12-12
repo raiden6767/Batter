@@ -179,4 +179,29 @@ final class Usage {
         } catch (Exception ignored) { }
         return new long[]{n, ms};
     }
+
+    /** Times each package came to the front in [from, to] (activity resumes, so a close approximation of "opens"). Empty without usage access. */
+    static Map<String, Long> opens(Context c, long from, long to) {
+        Map<String, Long> m = new HashMap<>();
+        try {
+            UsageEvents ev = c.getSystemService(UsageStatsManager.class).queryEvents(from, to); UsageEvents.Event e = new UsageEvents.Event(); String lastPkg = null;
+            while (ev != null && ev.hasNextEvent()) { ev.getNextEvent(e); if (e.getEventType() == 1) { if (!e.getPackageName().equals(lastPkg)) m.merge(e.getPackageName(), 1L, Long::sum); lastPkg = e.getPackageName(); } else if (e.getEventType() == 2) lastPkg = null; }
+        } catch (Exception ignored) { }
+        return m;
+    }
+
+    /** Apps not opened for `days`+ days that still moved 10 MB+ of data in the background in the last 24 h: {package, days since last open (-1 = over 45), bytes}, busiest first. */
+    static List<Object[]> dormant(Context c, int days) {
+        List<Object[]> out = new ArrayList<>();
+        try {
+            long now = System.currentTimeMillis(); Map<String, Long> last = new HashMap<>();
+            for (UsageStats x : c.getSystemService(UsageStatsManager.class).queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - 45 * 86400000L, now)) { if (x.getLastTimeUsed() > 0) last.merge(x.getPackageName(), x.getLastTimeUsed(), Math::max); }
+            for (Map.Entry<String, Long> b : bgBytes(c).entrySet()) {
+                if (b.getValue() < 10_000_000L) continue; Long lu = last.get(b.getKey()); long d = lu == null ? -1 : (now - lu) / 86400000L;
+                if (lu == null || d >= days) out.add(new Object[]{b.getKey(), d, b.getValue()});
+            }
+            out.sort((a, b) -> Long.compare((Long) b[2], (Long) a[2]));
+        } catch (Exception ignored) { }
+        return out;
+    }
 }

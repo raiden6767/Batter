@@ -84,12 +84,15 @@ final class Sys {
     static String thermalName(int s) { String[] n = {"none", "light", "moderate", "severe", "critical", "emergency", "shutdown"}; return s >= 0 && s < n.length ? n[s] : String.valueOf(s); }
     static String bucketName(int b) { return b <= 5 ? "exempted" : b <= 10 ? "active" : b <= 20 ? "working set" : b <= 30 ? "frequent" : b <= 40 ? "rare" : b <= 45 ? "restricted" : "never"; }
     /** {label, value} rows; absent facts are left out. */
+    /** Android 14+ charging status extra: what the phone is doing to protect the battery while charging. Null when unknown or plain. */
+    static String chargePolicy(int p) { return p == 2 ? "Adaptive: slowing down to finish by wake-up time" : p == 3 ? "Long-life: holding the battery near a lower limit on purpose" : p == 1 ? "Normal" : null; }
     static List<String[]> state(Context c) {
         List<String[]> o = new ArrayList<>(); PowerManager pm = c.getSystemService(PowerManager.class);
         try { if (Build.VERSION.SDK_INT >= 29) o.add(new String[]{"Thermal throttling", thermalName(pm.getCurrentThermalStatus())}); } catch (Exception ignored) { }
         try { if (Build.VERSION.SDK_INT >= 30) { float h = pm.getThermalHeadroom(10); if (!Float.isNaN(h)) o.add(new String[]{"Thermal headroom (10 s)", String.format(Locale.US, "%.0f%% of the limit", h * 100)}); } } catch (Exception ignored) { }
         try { o.add(new String[]{"Battery saver", pm.isPowerSaveMode() ? "on" : "off"}); o.add(new String[]{"Doze", pm.isDeviceIdleMode() ? "deep sleep now" : "awake"}); } catch (Exception ignored) { }
         try { if (Build.VERSION.SDK_INT >= 28) o.add(new String[]{"Batter's standby bucket", bucketName(c.getSystemService(android.app.usage.UsageStatsManager.class).getAppStandbyBucket())}); } catch (Exception ignored) { }
+        try { if (Build.VERSION.SDK_INT >= 34) { android.content.Intent b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); int pol = b == null ? -1 : b.getIntExtra("android.os.extra.CHARGING_STATUS", -1), plug = b == null ? 0 : b.getIntExtra("plugged", 0); String n = chargePolicy(pol); if (n != null && plug != 0) o.add(new String[]{"Charging policy", n}); } } catch (Exception ignored) { }
         try { float hz = c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0).getRefreshRate(); o.add(new String[]{"Screen refresh rate", String.format(Locale.US, "%.0f Hz", hz)}); } catch (Exception ignored) { }
         try { if (Build.VERSION.SDK_INT >= 28) o.add(new String[]{"Background restricted", c.getSystemService(ActivityManager.class).isBackgroundRestricted() ? "yes" : "no"}); } catch (Exception ignored) { }
         return o;
@@ -118,12 +121,25 @@ final class Sys {
     static int uid(String u) { Matcher m = Pattern.compile("u(\\d+)a(\\d+)").matcher(u); if (m.matches()) return Integer.parseInt(m.group(1)) * 100000 + 10000 + Integer.parseInt(m.group(2)); return Integer.parseInt(u.replaceAll("\\D", "")); }
     static final Pattern UID = Pattern.compile("^\\s*Uid (u\\d+a\\d+|\\d+|[a-z]+\\d*):\\s+([0-9.]+)");
     /** {uid label, mAh} from the "Estimated power use" section of `dumpsys batterystats`, biggest first. */
+    static final Pattern COMP = Pattern.compile("(\\w+)=([0-9.]+)");
+    static String compName(String k) { switch (k) { case "mobile_radio": case "radio": case "cell": return "cellular radio"; case "wifi": return "Wi\u2011Fi"; case "gps": return "GPS"; case "cpu": return "CPU"; case "wakelock": return "wake locks"; case "bluetooth": return "Bluetooth"; default: return k; } }
+    /** {uid, mAh, "GPS 60%, cellular radio 25%"} from the "Estimated power use" section, biggest first. The breakdown text is empty when the phone does not list components. */
     static List<Object[]> parsePower(String d) {
         List<Object[]> o = new ArrayList<>(); boolean in = false;
         for (String ln : d.split("\n")) {
             if (ln.contains("Estimated power use")) { in = true; continue; }
             if (in && ln.trim().isEmpty() && !o.isEmpty()) break;
-            Matcher m = UID.matcher(ln); if (in && m.find()) try { o.add(new Object[]{m.group(1), Double.parseDouble(m.group(2))}); } catch (NumberFormatException ignored) { }
+            Matcher m = UID.matcher(ln); if (in && m.find()) try {
+                double tot = Double.parseDouble(m.group(2)); String comps = ""; int pa = ln.indexOf('(');
+                if (pa > 0 && tot > 0) {
+                    List<Object[]> cs = new ArrayList<>(); Matcher k = COMP.matcher(ln.substring(pa));
+                    while (k.find()) { double v = Double.parseDouble(k.group(2)); if (v / tot >= 0.15 && !k.group(1).equals("screen")) cs.add(new Object[]{compName(k.group(1)), v}); }
+                    cs.sort((x, y) -> Double.compare((Double) y[1], (Double) x[1])); StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < cs.size() && i < 2; i++) sb.append(i > 0 ? ", " : "").append(cs.get(i)[0]).append(' ').append(Math.round(100 * (Double) cs.get(i)[1] / tot)).append('%');
+                    comps = sb.toString();
+                }
+                o.add(new Object[]{m.group(1), tot, comps});
+            } catch (NumberFormatException ignored) { }
         }
         o.sort((a, b) -> Double.compare((Double) b[1], (Double) a[1])); return o;
     }
