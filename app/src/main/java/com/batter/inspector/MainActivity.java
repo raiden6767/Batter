@@ -120,8 +120,15 @@ public class MainActivity extends Activity {
         c.addView(Ui.tv(this, label, 11, Ui.DIM, false)); TextView v = Ui.dtv(this, "—", 26, Ui.TXT); c.addView(v);
         row.addView(c, new LinearLayout.LayoutParams(0, -2, 1f)); return v;
     }
+    /** Shows (once) the trace of the last crash, with a way to copy it. */
+    void crashCard() {
+        final String cr = P.s(this, "crash"); if (cr.isEmpty()) return;
+        LinearLayout c = card("Batter closed unexpectedly"); line(c, "Last crash, saved on this phone only:", Ui.WARN); small(c, cr);
+        Ui.btnIn(this, c, "Copy the crash details", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Batter crash", cr)); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
+        Ui.btnIn(this, c, "Dismiss", () -> { P.sp(this).edit().remove("crash").commit(); select(tab, true); });
+    }
     void now() {
-        title("Batter", null);
+        title("Batter", null); crashCard();
         LinearLayout hero = card(null);
         ring = new Ui.Ring(this); LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)); hero.addView(ring, rp);
         tStatus = Ui.line(this, hero, "", 14, Ui.DIM, false, 8); 
@@ -777,7 +784,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.32");
+        small(this.card(null), "Batter 2.33");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

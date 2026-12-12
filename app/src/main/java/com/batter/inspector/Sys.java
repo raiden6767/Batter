@@ -15,6 +15,15 @@ import java.util.regex.Pattern;
 
 /** Extra platform facts: why Batter was stopped, real health sources, thermal and power state, and the optional adb-granted dumps. Every read is fail-soft: null/empty means "not reported". */
 final class Sys {
+    static String ver(Context c) { try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return "?"; } }
+    /** Saves a crash for the in-app "Batter closed unexpectedly" card. commit() so it survives the process dying right now. Never throws. */
+    static void recordCrash(Context c, String where, Throwable e) {
+        try {
+            java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w)); String t = w.toString();
+            P.sp(c).edit().putString("crash", new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()) + " · " + where + " · v" + ver(c) + "\n" + t.substring(0, Math.min(2500, t.length()))).commit();
+        } catch (Throwable ignored) { }
+    }
+
     // ---------- why was Batter stopped ----------
     static String reason(int r) {
         switch (r) {
