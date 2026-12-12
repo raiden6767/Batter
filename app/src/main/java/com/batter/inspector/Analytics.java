@@ -151,6 +151,11 @@ final class Analytics {
     private static double sq(double v) { return v * v; }
 
     /** Split-conformal quantile: the ceil((n+1)(1-alpha))-th smallest score, so a new score falls below it with probability >= 1-alpha. NaN if too few. */
+    /** Weighted quantile (first value whose cumulative weight reaches p of the total). */
+    static double wquantile(double[] x, double[] w, double p) {
+        Integer[] o = new Integer[x.length]; double z = 0; for (int i = 0; i < o.length; i++) { o[i] = i; z += w[i]; }
+        java.util.Arrays.sort(o, (a, b) -> Double.compare(x[a], x[b])); double c = 0; for (int i : o) { c += w[i]; if (c >= p * z - 1e-12) return x[i]; } return x[o[o.length - 1]];
+    }
     static double conformal(double[] scores, double alpha) {
         int n = scores.length; int k = (int) Math.ceil((n + 1) * (1 - alpha)); if (n < 5 || k > n) return Double.NaN;
         double[] c = scores.clone(); Arrays.sort(c); return c[k - 1];
@@ -219,7 +224,9 @@ final class Analytics {
     }
 
     /** Result of Bayesian online change-point detection: probability that the series changed within the last `recent` points, and the most likely start of the current regime. */
-    static final class Bocpd { double pRecent; int start; }
+    static final class Bocpd { double pRecent, ll, hazard; int start; }
+    /** Runs the detector at each hazard rate and keeps the one with the highest marginal likelihood of the series, so the expected time between changes is learned, not assumed. */
+    static Bocpd bocpdBest(double[] x, double[] hazards, int recent, int cap) { Bocpd best = null; for (double h : hazards) { Bocpd b = bocpd(x, h, recent, cap); b.hazard = h; if (best == null || b.ll > best.ll) best = b; } return best; }
     /**
      * Adams & MacKay (2007) with a Normal-Gamma conjugate model (Student-t predictive) and constant hazard. Posterior over "run length" kept to `cap` entries.
      * Cost O(n * cap); memory O(cap).
@@ -236,6 +243,7 @@ final class Analytics {
             }
             int m2 = Math.min(m + 1, cap); double[] np = new double[m2], nm = new double[m2], nk = new double[m2], na = new double[m2], nb = new double[m2];
             double cp = 0; for (int r = 0; r < m; r++) cp += p[r] * pred[r] * hazard;
+            out.ll += Math.log(Math.max(1e-300, cp / hazard));
             np[0] = cp; nm[0] = med; nk[0] = 1; na[0] = 1; nb[0] = sd * sd;
             for (int r = 0; r < m && r + 1 < m2; r++) {
                 np[r + 1] = p[r] * pred[r] * (1 - hazard);
@@ -308,11 +316,18 @@ final class Analytics {
      * f[d][h] = expected screen-on fraction in local hour h on day type d (0 weekday, 1 weekend; NaN = unknown -> fallback).
      * dow = Calendar.DAY_OF_WEEK at the start, so a simulation that crosses midnight switches profile. scale multiplies both rates.
      */
+    /** Drain multipliers at level centres 80/45/22/8%, interpolated; set from the personal fit (1,1,1,1 = flat). */
+    static volatile double[] LF = {1, 1, 1, 1};
+    static double lf(double level) {
+        double[] g = LF, c = {80, 45, 22, 8}; if (level >= c[0]) return g[0]; if (level <= c[3]) return g[3];
+        for (int k = 0; k < 3; k++) if (level >= c[k + 1]) return g[k + 1] + (g[k] - g[k + 1]) * (level - c[k + 1]) / (c[k] - c[k + 1]);
+        return 1;
+    }
     static double runtime(double level, double rOn, double rOff, double[][] f, double fallback, int dow, int hour, int minute, double scale) {
         double left = level, t = 0; int steps = 0;
         double h = hour + minute / 60.0;
         while (steps++ < 480) { // cap 120 h
-            double d = rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25;
+            double d = rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25 * lf(left);
             if (d <= 0) { t += 0.25; h += 0.25; continue; }
             if (left <= d) return t + 0.25 * (left / d);
             left -= d; t += 0.25; h += 0.25;
@@ -332,7 +347,7 @@ final class Analytics {
         double left = level, h = hour + minute / 60.0; int steps = (int) Math.ceil(hours * 4);
         for (int i = 0; i < steps; i++) {
             double frac = Math.min(1, hours * 4 - i);
-            left -= rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25 * frac; h += 0.25;
+            left -= rate(rOn, rOff, f, fallback, dow, h, scale) * 0.25 * frac * lf(left); h += 0.25;
             if (left <= 0) return 0;
         }
         return left;

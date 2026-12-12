@@ -27,6 +27,7 @@ public class SampleJob extends JobService {
 
     @Override public boolean onStartJob(JobParameters p) {
         final Context c = getApplicationContext();
+        PowerReceiver.arm(c);
         schedule(c, 45, false); // safety net in case this run dies; replaced below
         Collector.IO.execute(() -> {
             try {
@@ -37,5 +38,8 @@ public class SampleJob extends JobService {
         });
         return true;
     }
-    @Override public boolean onStopJob(JobParameters p) { return false; }
+    @Override public boolean onStopJob(JobParameters p) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) try { Db.get(this).event("exit", System.currentTimeMillis(), 0, "Sampling job " + Sys.stopReason(p.getStopReason())); } catch (Exception ignored) { }
+        return false;
+    }
 }

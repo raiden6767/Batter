@@ -36,6 +36,7 @@ public class MonitorService extends Service {
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        PowerReceiver.arm(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CH, "Monitoring", NotificationManager.IMPORTANCE_MIN));
         int min = i == null ? 0 : i.getIntExtra("diag", 0);
@@ -93,19 +94,32 @@ public class MonitorService extends Service {
 
     Notification note() {
         String t; long now = System.currentTimeMillis();
-        if (diagEndWall > now) t = "Polling every 20 s · diagnostic, " + Math.max(1, (diagEndWall - now) / 60000) + " min left";
-        else t = "Event-driven · updates on each 1% change";
+        if (diagEndWall > now) t = "Diagnostic · every 20 s · " + Math.max(1, (diagEndWall - now) / 60000) + " min left";
+        else t = "Event-driven · updates each 1%";
         Db.S s = Db.get(this).last();
-        String text = s == null ? "Starting…" : Math.round(s.lvl) + "%" + (s.temp != Db.NA ? " · " + String.format(java.util.Locale.US, "%.1f °C", s.temp / 10.0) : "");
-        try { String live = Insights.liveLine(Db.get(this).since(now - 3 * 3600000L, false), s, P.s(this, "rates"), P.s(this, "fon"), P.l(this, "mbias", 0) / 1000.0); if (live != null) text += " · " + live; } catch (Exception ignored) { }
-        lastText = t + text;
-        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle("Batter · " + t).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setOngoing(true).setOnlyAlertOnce(true)
+        String head = s == null ? "Starting…" : Math.round(s.lvl) + "%" + (s.temp != Db.NA ? " · " + String.format(java.util.Locale.US, "%.1f °C", s.temp / 10.0) : "");
+        String text = head, big = t;
+        try {
+            java.util.List<String> ex = Extras.lines(Extras.loadLive(this), Db.get(this).since(now - 3 * 3600000L, false), s, p -> Usage.label(this, p));
+            if (!ex.isEmpty()) { text = pretty(ex.get(0)); big = String.join("\n", ex) + "\n" + t; }
+        } catch (Exception ignored) { }
+        lastText = head + text + big;
+        // Short title so lockscreens never truncate the useful part; mode and extra lines go in the body / expanded view.
+        return new Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_stat).setContentTitle(head).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(big)).setOngoing(true).setOnlyAlertOnce(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
+    }
+    /** First insight line, made readable on one line: "13.1 %/h · 3 h 5 min at this rate" -> "Draining 13.1 %/h · ~3 h 5 min left". */
+    static String pretty(String l) {
+        if (l.startsWith("+")) return "Charging " + l;
+        if (!l.isEmpty() && Character.isDigit(l.charAt(0))) { l = "Draining " + l; if (l.endsWith(" at this rate")) l = l.replace(" · ", " · ~").replace(" at this rate", " left"); }
+        return l;
     }
     void update() {
         String old = lastText; Notification n = note();
         if (!lastText.equals(old)) getSystemService(NotificationManager.class).notify(1, n); // avoid redundant notification churn
     }
+
+    @Override public void onTaskRemoved(Intent i) { PowerReceiver.arm(this); super.onTaskRemoved(i); }
 
     @Override public void onDestroy() {
         h.removeCallbacks(tick);

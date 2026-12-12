@@ -130,6 +130,12 @@ final class Db extends SQLiteOpenHelper {
         ContentValues v = new ContentValues(); v.put("t", t); v.put("type", type); v.put("dur", dur); v.put("info", info);
         getWritableDatabase().insert("ev", null, v);
     }
+    /** Share (0-1) of the last `days` days not inside a recorded gap, and the gaps themselves (newest first). */
+    double coverage(long now, int days, List<Ev> gapsOut) {
+        long from = now - days * 86400000L, lost = 0;
+        for (Ev e : events(from - 86400000L, "gap", 200)) { long a = Math.max(e.t, from), b = Math.min(e.t + e.dur, now); if (b > a) { lost += b - a; if (gapsOut != null) gapsOut.add(e); } }
+        return Math.max(0, 1 - lost / (double) (now - from));
+    }
     List<Ev> events(long since, String type, int limit) {
         List<Ev> out = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT t,type,dur,info FROM ev WHERE t>=?" + (type == null ? "" : " AND type='" + type + "'") + " ORDER BY t DESC LIMIT " + limit, new String[]{"" + since})) {

@@ -82,9 +82,10 @@ final class Collector {
         if (mode == PASSIVE || mode == EVENT) {
             if (wall - P.l(ctx, "purge", 0) > 86400000L) { db.purge(wall); P.put(ctx, "purge", wall); }
             try { Insights.maybeAlert(ctx); } catch (Exception ignored) { }
+            Backup.maybe(ctx); Sys.logExits(ctx);
             try { Insights.maybeSufficiency(ctx, s); } catch (Exception ignored) { }
             try { Trial.applySelf(ctx); Widget.update(ctx); } catch (Exception ignored) { }
-            try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); } catch (Exception ignored) { }
+            try { Extras.logSettings(ctx, wall); Extras.chargeReminder(ctx, s); Extras.hotLow(ctx, s); Hibernate.auto(ctx, s); Profile.apply(ctx, s); Updater.maybe(ctx); Extras.recal(ctx, s); Extras.motion(ctx, s); Extras.logHeat(ctx, s); Extras.deepSleep(ctx, s); Extras.wakelocks(ctx, s); Extras.signal(ctx, s); if (prev != null && prev.plug != 0 && s.plug == 0) Extras.onUnplug(ctx); } catch (Exception ignored) { }
         }
         P.add(ctx, "n" + mode, 1); P.add(ctx, "ms" + mode, (System.nanoTime() - nano) / 1000000);
         P.add(ctx, "cpu" + mode, Process.getElapsedCpuTime() - cpu);
@@ -129,7 +130,9 @@ final class Collector {
         if (!l.isEmpty()) {
             Db.S a = l.get(0);
             boolean idle = l.size() == 3 && l.get(1).lvl == a.lvl && l.get(2).lvl == a.lvl && a.plug == 0 && a.scr == 0 && l.get(1).scr == 0;
-            if (a.plug != 0) { if (a.lvl >= 98) { m = 120; why = "Charged and stable"; } else why = "Charging"; }
+            long lim = P.l(ctx, "remLvl", 0);
+            if (a.plug != 0 && lim > 0 && a.lvl < lim && !P.b(ctx, "remDone", false)) { m = (int) Math.max(2, Math.min(15, (lim - a.lvl) * 0.7)); why = "Watching for your charge limit"; } // check often enough to catch the limit
+            else if (a.plug != 0) { if (a.lvl >= 98) { m = 120; why = "Charged and stable"; } else why = "Charging"; }
             else if (a.lvl <= 15) { m = 15; why = "Low battery"; }
             else if (System.currentTimeMillis() - P.l(ctx, "alertT", 0) < 6 * 3600000L) { m = 15; why = "Following up a drain anomaly"; }
             else if (idle) { m = Math.max(base, 60); why = "Stable standby"; }

@@ -1,0 +1,202 @@
+{
+ "fps": 30,
+ "total": 84.5,
+ "lines": [
+  {
+   "id": "L0",
+   "text": "Your battery says forty percent.",
+   "start": 0.0,
+   "vo": 0.12,
+   "dur": 1.664
+  },
+  {
+   "id": "L1",
+   "text": "Nobody tells you why it dies.",
+   "start": 2.5,
+   "vo": 2.62,
+   "dur": 1.707
+  },
+  {
+   "id": "L2",
+   "text": "This is Batter. It learns your phone, and tells you why.",
+   "start": 6.5,
+   "vo": 6.62,
+   "dur": 2.816
+  },
+  {
+   "id": "N0",
+   "text": "Time left, with an honest range.",
+   "start": 10.0,
+   "vo": 10.12,
+   "dur": 1.792
+  },
+  {
+   "id": "N1",
+   "text": "Live current, power, volts and temperature.",
+   "start": 12.5,
+   "vo": 12.62,
+   "dur": 2.475
+  },
+  {
+   "id": "N2",
+   "text": "Can I make it? The chance you stay above ten percent.",
+   "start": 15.5,
+   "vo": 15.62,
+   "dur": 2.923
+  },
+  {
+   "id": "N3",
+   "text": "And why the last day looked like that.",
+   "start": 19.0,
+   "vo": 19.12,
+   "dur": 1.771
+  },
+  {
+   "id": "H0",
+   "text": "Every charge, shaded on the level chart.",
+   "start": 22.0,
+   "vo": 22.12,
+   "dur": 2.475
+  },
+  {
+   "id": "H1",
+   "text": "Screen-off drain and standby, told apart.",
+   "start": 25.0,
+   "vo": 25.12,
+   "dur": 2.453
+  },
+  {
+   "id": "H2",
+   "text": "A five-week heatmap of unusual days.",
+   "start": 28.0,
+   "vo": 28.12,
+   "dur": 2.133
+  },
+  {
+   "id": "H3",
+   "text": "Every charge rated gentle or stressful.",
+   "start": 31.0,
+   "vo": 31.12,
+   "dur": 2.368
+  },
+  {
+   "id": "I0",
+   "text": "Every forecast is scored against what really happened.",
+   "start": 34.5,
+   "vo": 34.62,
+   "dur": 2.837
+  },
+  {
+   "id": "I1",
+   "text": "It tunes its own memory and error band.",
+   "start": 38.0,
+   "vo": 38.12,
+   "dur": 2.133
+  },
+  {
+   "id": "I2",
+   "text": "A battery care score, for your habits.",
+   "start": 41.0,
+   "vo": 41.12,
+   "dur": 2.005
+  },
+  {
+   "id": "I3",
+   "text": "And self-experiments: twelve day tests of your settings.",
+   "start": 43.5,
+   "vo": 43.62,
+   "dur": 3.115
+  },
+  {
+   "id": "M0",
+   "text": "Charger scoreboard.",
+   "start": 47.5,
+   "vo": 47.62,
+   "dur": 1.259
+  },
+  {
+   "id": "M1",
+   "text": "What-if questions.",
+   "start": 49.5,
+   "vo": 49.62,
+   "dur": 1.109
+  },
+  {
+   "id": "M2",
+   "text": "Versus last week.",
+   "start": 51.0,
+   "vo": 51.12,
+   "dur": 1.195
+  },
+  {
+   "id": "M3",
+   "text": "Tracking health, and why it stopped.",
+   "start": 53.0,
+   "vo": 53.12,
+   "dur": 1.749
+  },
+  {
+   "id": "M4",
+   "text": "A weekly card to share.",
+   "start": 55.5,
+   "vo": 55.62,
+   "dur": 1.344
+  },
+  {
+   "id": "M5",
+   "text": "System state and health sources.",
+   "start": 57.5,
+   "vo": 57.62,
+   "dur": 1.813
+  },
+  {
+   "id": "C0",
+   "text": "How does it compare?",
+   "start": 60.5,
+   "vo": 60.62,
+   "dur": 1.109
+  },
+  {
+   "id": "C1",
+   "text": "Built-in screens are exact per app.",
+   "start": 62.5,
+   "vo": 62.62,
+   "dur": 1.899
+  },
+  {
+   "id": "C2",
+   "text": "AccuBattery and Battery Guru estimate, with ads or paid tiers.",
+   "start": 65.0,
+   "vo": 65.12,
+   "dur": 3.989
+  },
+  {
+   "id": "C3",
+   "text": "Batter adds scored forecasts, experiments, and explanations.",
+   "start": 69.5,
+   "vo": 69.62,
+   "dur": 3.563
+  },
+  {
+   "id": "C4",
+   "text": "It cannot cap charging or stop apps. It only tells you.",
+   "start": 74.0,
+   "vo": 74.12,
+   "dur": 3.307
+  },
+  {
+   "id": "E0",
+   "text": "Everything stays on your phone.",
+   "start": 78.5,
+   "vo": 78.62,
+   "dur": 1.579
+  },
+  {
+   "id": "E1",
+   "text": "Batter. A prototype, private by design.",
+   "start": 81.0,
+   "vo": 81.12,
+   "dur": 2.496
+  }
+ ]
+}
