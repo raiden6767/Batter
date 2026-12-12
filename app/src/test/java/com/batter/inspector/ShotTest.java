@@ -57,6 +57,9 @@ public class ShotTest {
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Insights.Report r = Insights.get(ctx);
         a.opened.add("Monitoring"); a.opened.add("System state"); a.opened.add("Battery health sources");
         try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "sharecard.png"))) { ShareCard.draw(Ui.disp(ctx), ls, r.eta(ls.lvl) == null ? "" : "≈ " + Ui.dur(r.eta(ls.lvl).h) + " left", r.fit.on, r.fit.off, r.health == null ? Double.NaN : r.health.indexPct, Db.get(ctx).since(now - 7 * 86400000L, false)).compress(Bitmap.CompressFormat.PNG, 100, o); }
+        WidgetArt.forceTop = Arrays.asList(new Object[]{"com.example.video", 5400000L}, new Object[]{"com.example.chat", 2700000L}, new Object[]{"com.example.maps", 900000L});
+        String[] wn = {"glance", "level", "now", "apps", "chart"};
+        for (int k = 0; k < wn.length; k++) try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "widget_" + wn[k] + ".png"))) { WidgetArt.render(ctx, k, WidgetArt.SIZE[k][0], WidgetArt.SIZE[k][1]).compress(Bitmap.CompressFormat.PNG, 100, o); }
         for (int t : new int[]{0, 1, 3, 4}) {
             a.select(t, false); dropLoading(a.getWindow().getDecorView());
             switch (t) { case 0: a.fillNow(r); break; case 1: a.fillHistory(r, Db.get(ctx).since(now - 72 * 3600000L, false), 72); break; case 3: a.fillInsights(r); break; case 4: a.fillDevice(r); break; default: break; }

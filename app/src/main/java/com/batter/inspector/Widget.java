@@ -6,12 +6,11 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.service.quicksettings.Tile;
-import android.service.quicksettings.TileService;
+import android.os.Bundle;
 import android.widget.RemoteViews;
 import java.util.Locale;
 
-/** Home-screen widget. No timer of its own: it is refreshed only when Batter takes a sample (and only if a widget exists). */
+/** Home-screen widgets (glance, level, now, apps, chart). No timer of their own: they are refreshed only when Batter takes a sample, and only if one is placed. Drawing lives in WidgetArt. */
 public class Widget extends AppWidgetProvider {
     /** {headline, detail} from the cached analysis. */
     static String[] summary(Context c) {
@@ -23,26 +22,26 @@ public class Widget extends AppWidgetProvider {
         return new String[]{main, sub};
     }
 
-    /** Level over the last 24 h as a small bitmap (gaps break the line). */
-    static android.graphics.Bitmap chart(Context c) {
-        int W = 600, H = 200; android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(W, H, android.graphics.Bitmap.Config.ARGB_8888); android.graphics.Canvas cv = new android.graphics.Canvas(bm);
-        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG); long now = System.currentTimeMillis(), t0 = now - 86400000L;
-        p.setColor(Ui.LINE); p.setStrokeWidth(2); for (int g = 0; g <= 100; g += 50) { float y = 6 + (H - 12) * (1 - g / 100f); cv.drawLine(0, y, W, y, p); }
-        android.graphics.Path path = new android.graphics.Path(); Db.S pv = null;
-        for (Db.S s : Db.get(c).since(t0, false)) {
-            float x = W * (s.wall - t0) / 86400000f, y = 6 + (H - 12) * (1 - (float) s.lvl / 100f);
-            if (pv == null || s.wall - pv.wall > 3 * 3600000L) path.moveTo(x, y); else path.lineTo(x, y); pv = s;
-        }
-        p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(5); p.setStrokeJoin(android.graphics.Paint.Join.ROUND); p.setColor(Ui.ACC); cv.drawPath(path, p); return bm;
-    }
+    /** Provider class per WidgetArt kind, in kind order. */
+    static final Class<?>[] KINDS = {Widget.class, WidgetLevel.class, WidgetNow.class, WidgetApps.class, WidgetLarge.class};
 
     static void update(Context c) {
-        AppWidgetManager m = AppWidgetManager.getInstance(c); int[] ids = m.getAppWidgetIds(new ComponentName(c, Widget.class)), big = m.getAppWidgetIds(new ComponentName(c, WidgetLarge.class));
-        if (ids.length == 0 && big.length == 0) return;
-        String[] t = summary(c); PendingIntent open = PendingIntent.getActivity(c, 5, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        if (ids.length > 0) { RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget); v.setTextViewText(R.id.w_main, t[0]); v.setTextViewText(R.id.w_sub, t[1]); v.setOnClickPendingIntent(R.id.w_root, open); m.updateAppWidget(ids, v); }
-        if (big.length > 0) { RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_large); boolean hib = !Hibernate.list(c).isEmpty(); v.setViewVisibility(R.id.w_hib, hib ? android.view.View.VISIBLE : android.view.View.GONE); v.setOnClickPendingIntent(R.id.w_hib, PendingIntent.getBroadcast(c, 6, new Intent(c, PowerReceiver.class).setAction(PowerReceiver.HIB), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)); v.setTextViewText(R.id.w_main, t[0]); v.setTextViewText(R.id.w_sub, t[1]); v.setImageViewBitmap(R.id.w_chart, chart(c)); v.setOnClickPendingIntent(R.id.w_root, open); m.updateAppWidget(big, v); }
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        PendingIntent open = PendingIntent.getActivity(c, 5, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent hib = PendingIntent.getBroadcast(c, 6, new Intent(c, PowerReceiver.class).setAction(PowerReceiver.HIB), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        boolean showHib = !Hibernate.list(c).isEmpty();
+        for (int kind = 0; kind < KINDS.length; kind++) for (int id : m.getAppWidgetIds(new ComponentName(c, KINDS[kind]))) {
+            try {
+                Bundle o = m.getAppWidgetOptions(id); int w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0), h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+                if (w <= 0 || h <= 0) { w = WidgetArt.SIZE[kind][0]; h = WidgetArt.SIZE[kind][1]; }
+                RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_art); v.setImageViewBitmap(R.id.w_art, WidgetArt.render(c, kind, w, h));
+                String[] t = summary(c); v.setContentDescription(R.id.w_art, "Battery " + t[0] + ". " + t[1]);
+                v.setOnClickPendingIntent(R.id.w_root, open); boolean hibHere = showHib && kind >= WidgetArt.NOW; v.setViewVisibility(R.id.w_hib, hibHere ? android.view.View.VISIBLE : android.view.View.GONE); if (hibHere) v.setOnClickPendingIntent(R.id.w_hib, hib);
+                m.updateAppWidget(id, v);
+            } catch (Throwable t) { Sys.recordCrash(c, "Widget", t); }
+        }
     }
 
     @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { Collector.IO.execute(() -> update(c)); }
+    @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle o) { Collector.IO.execute(() -> update(c)); } // resized
 }
