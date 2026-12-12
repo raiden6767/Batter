@@ -483,6 +483,18 @@ public class MainActivity extends Activity {
         for (int i = cs.size() - 1, k = 0; i >= 0 && k < 10; i--, k++) { Db.Sess x = cs.get(i); if (x.t1 <= x.t0) { k--; continue; }
             Ui.row(this, c, f.format(new Date(x.t0)), String.format(Locale.US, "%.0f→%.0f%% · %s%s", x.l0, x.l1, Ui.dur((x.t1 - x.t0) / 3.6e6), x.tmax != Db.NA ? String.format(Locale.US, " · %.0f °C", x.tmax / 10.0) : ""), Ui.TXT); }
     }
+    void updateCard() {
+        String[] u = P.s(this, "upd").split("\\|"); final boolean on = P.b(this, "updCheck", true);
+        LinearLayout c = fold("Updates", u.length == 2 ? u[0] + " available" : on ? "Checks GitHub daily" : "Check is off");
+        if (u.length == 2) {
+            final String url = u[1]; line(c, "A newer version is on GitHub: " + u[0], Ui.TXT);
+            Ui.btnIn(this, c, "Download and install", () -> { Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show(); bg(() -> Updater.install(this, url), err -> { if (err != null) Toast.makeText(this, "Update failed: " + err, Toast.LENGTH_LONG).show(); }); });
+            small(c, "Android asks you to confirm. The first time it also asks you to allow installs from Batter.");
+        }
+        Ui.btnIn(this, c, "Check for updates daily: " + (on ? "on" : "off"), () -> { P.put(this, "updCheck", !on); select(4, true); });
+        Ui.btnIn(this, c, "Check now", () -> { P.put(this, "updT", 0L); bg(() -> { Updater.maybe(this); return 0; }, x -> select(4, true)); });
+        small(c, "Only a request to GitHub's public release page, nothing about you. Updates keep your data because they are signed the same way.");
+    }
     void profileFold() {
         final long lim = P.l(this, "profLvl", 0), from = P.l(this, "profFrom", -1), to = P.l(this, "profTo", -1); final boolean can = Profile.can(this);
         LinearLayout c = fold("Power saver profile", !can ? "Needs one-time setup" : lim <= 0 && from < 0 ? "Off" : (lim > 0 ? "≤ " + lim + "%" : "") + (lim > 0 && from >= 0 ? " · " : "") + (from >= 0 ? String.format(Locale.US, "%02d:00–%02d:00", from, to) : ""));
@@ -755,14 +767,14 @@ public class MainActivity extends Activity {
         if (rl > 0) { final boolean ld = P.b(this, "chgLoud", false); Ui.btnIn(this, c, "Alert style: " + (ld ? "loud alarm" : "quiet notification"), () -> { P.put(this, "chgLoud", !ld); select(4, true); }); }
         Ui.btnIn(this, c, "Reliable mode: " + (rel ? "on" : "off"), () -> { P.put(this, "reliable", !rel); if (rel) MonitorService.stop(this); else MonitorService.start(this, 0); select(4, true); });
 
-        profileFold();
+        profileFold(); updateCard();
         c = fold("Alerts", "Choose which alerts you get");
         for (String[] a : Extras.ALERTS) { final boolean on = P.b(this, "al_" + a[0], true); Ui.btnIn(this, c, a[1] + ": " + (on ? "on" : "off"), () -> { P.put(this, "al_" + a[0], !on); select(4, true); }); }
         final boolean qh = P.b(this, "quiet", false);
         Ui.btnIn(this, c, "Quiet hours 22:00–07:00: " + (qh ? "on" : "off"), () -> { P.put(this, "quiet", !qh); select(4, true); });
 
         c = fold("Advanced: wake locks", Extras.canDump(this) ? "On" : "Off, optional");
-        line(c, Extras.canDump(this) ? "Batter can read the phone's held wake locks while the screen is off. Results show under Insights → Wake locks." : "Optional. Android only lets an app read wake locks after you allow it once from a computer. Run this command with the phone connected by USB debugging. Nothing else changes, and Batter still has no internet access.", Ui.TXT);
+        line(c, Extras.canDump(this) ? "Batter can read the phone's held wake locks while the screen is off. Results show under Insights → Wake locks." : "Optional. Android only lets an app read wake locks after you allow it once from a computer. Run this command with the phone connected by USB debugging. Nothing else changes, and nothing is sent anywhere.", Ui.TXT);
         if (!Extras.canDump(this)) Ui.btnIn(this, c, "Copy the command", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("adb", "adb shell pm grant " + getPackageName() + " android.permission.DUMP")); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
         small(c, "Experimental: it samples `dumpsys power`, whose format varies by phone. If nothing appears after a day, your phone doesn't allow it.");
 
@@ -820,7 +832,7 @@ public class MainActivity extends Activity {
 
         long errs = P.l(this, "errN", 0); if (errs > 0) opened.add("Data and privacy");
         c = fold("Data and privacy", "Stays on this phone" + (errs > 0 ? " · " + errs + " internal error" + (errs == 1 ? "" : "s") + " caught" : ""));
-        line(c, "No internet permission, no account, no ads, no analytics. Samples are kept 45 days; sessions and your choices until you reset.", Ui.TXT);
+        line(c, "The only thing Batter sends is one request a day to GitHub\u2019s public release page to see if a new version exists (you can turn it off in Settings). No account, no ads, no analytics. Samples are kept 45 days; sessions and your choices until you reset.", Ui.TXT);
         if (errs > 0) line(c, "Last internal error: " + P.s(this, "errLast"), Ui.WARN);
         Ui.btnIn(this, c, "Export last 30 days (CSV)", this::export);
         final boolean bk = P.b(this, "backup", true), bkOk = P.l(this, "bkT", 0) > 0;
@@ -835,7 +847,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.37");
+        small(this.card(null), "Batter 2.38");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

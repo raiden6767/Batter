@@ -3,6 +3,8 @@
   <!-- Optional: only does anything if the user grants it once over adb. Lets Batter list wake locks while the screen is off. Not requested at runtime. -->
   <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES"/>
   <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions"/>
   <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions"/>
@@ -21,6 +23,7 @@
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled event-driven battery monitoring and user-started timed diagnostic sessions"/>
     </service>
     <service android:name=".SampleJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name=".Updater" android:exported="false"/>
     <receiver android:name=".PowerReceiver" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>

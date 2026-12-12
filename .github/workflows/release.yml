@@ -1,0 +1,26 @@
+name: Release
+# Push a tag like v2.38 to publish a GitHub release with the APK attached. The app's daily update check reads it.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - run: |
+          SM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-35" "build-tools;35.0.0"
+      - run: gradle :app:assembleRelease
+      - run: |
+          cp app/build/outputs/apk/release/app-release.apk "Batter-${GITHUB_REF_NAME}.apk"
+          gh release create "$GITHUB_REF_NAME" "Batter-${GITHUB_REF_NAME}.apk" --title "Batter ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

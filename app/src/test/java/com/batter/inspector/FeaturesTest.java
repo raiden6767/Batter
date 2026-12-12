@@ -68,4 +68,9 @@ public class FeaturesTest {
         assertFalse(Profile.want(80, 0, 0, 22, 7, 12));
         assertFalse(Profile.want(80, 0, 0, -1, -1, 3));
     }
+
+    @Test public void versionCompare() {
+        assertTrue(Updater.newer("v2.38", "2.37")); assertTrue(Updater.newer("2.10", "2.9")); assertTrue(Updater.newer("3.0", "2.99"));
+        assertFalse(Updater.newer("v2.37", "2.37")); assertFalse(Updater.newer("2.36", "2.37"));
+    }
 }
