@@ -69,7 +69,8 @@ public class ExtrasTest {
         last.net = 2; List<String> b = Extras.lines(live(), r, last, p -> "Instagram"); assertNotEquals("mobile data changes the estimate", a.get(0), b.get(0));
         last.scr = 0; assertEquals(1, Extras.lines(live(), r, last, p -> p).stream().filter(x -> x.contains("%/h")).count() - Extras.lines(live(), r, last, p -> p).stream().filter(x -> x.contains("Instagram")).count());
         Extras.Live noModel = new Extras.Live(); List<String> c = Extras.lines(noModel, r, last, p -> p); assertEquals(1, c.size()); assertTrue(c.get(0), c.get(0).contains("at this rate"));
-        List<Db.S> flat = rec(now, 0, 66, 0); assertTrue(Extras.lines(live(), flat, flat.get(4), p -> p).isEmpty()); // no drop: nothing to say
+        List<Db.S> flat = rec(now, 0, 66, 0); List<String> fl = Extras.lines(live(), flat, flat.get(4), p -> p); assertEquals(fl.toString(), 1, fl.size()); assertTrue(fl.get(0), fl.get(0).matches("\\d.*%/h · ~.* left")); // no recent drop: falls back to your typical rate, same shape as the measured line
+        assertTrue(Extras.lines(new Extras.Live(), flat, flat.get(4), p -> p).isEmpty()); // no model yet: nothing to say
         assertTrue(Extras.lines(live(), null, last, p -> p).isEmpty());
     }
 

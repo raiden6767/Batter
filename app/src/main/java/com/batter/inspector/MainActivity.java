@@ -191,8 +191,10 @@ public class MainActivity extends Activity {
         }
         if (r.learnHave < r.learnNeed || r.runsHave < r.runsNeed) {
             LinearLayout c = card("Learning you");
-            line(c, "Personal estimates and alerts switch on once there is enough data.", Ui.TXT);
-            Ui.bar(this, c, "Runtime model", String.format(Locale.US, "%.1f / %d h observed", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
+            line(c, "Personal estimates and alerts switch on once both are full.", Ui.TXT);
+            Ui.bar(this, c, "Hours observed", String.format(Locale.US, "%.1f / %d h", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
+            Ui.bar(this, c, "Screen-off stretches seen", r.runsHave + " / " + r.runsNeed, Math.min(1.0, r.runsHave / (double) r.runsNeed), Ui.BLUE);
+            small(c, "Each time the screen stays off while unplugged counts once. These fill as you use the phone normally, so the hours bar can be full while this one is still filling.");
         }
         String st = Extras.status(r); if (st != null) line(card(null), st, Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
         safe("makeit", () -> makeItCard(r));
