@@ -438,6 +438,7 @@ public class MainActivity extends Activity {
         LinearLayout nc = card("Who wakes your screen");
         if (!Sys.listening(this)) { line(nc, "Optional: let Batter count notifications per app (the number only; it never reads what they say). Frequent ones keep waking the screen.", Ui.TXT); Ui.btnIn(this, nc, "Allow notification counts", () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))); }
         else { Map<String, Long> m = Sys.parseCounts(P.s(this, "ntf")); if (m.isEmpty()) line(nc, "Counting from now. Check back later today.", Ui.DIM); int k = 0; for (Map.Entry<String, Long> e : Sys.parseCounts(Sys.join(m)).entrySet()) { if (k++ >= 6) break; Ui.row(this, nc, Usage.label(this, e.getKey()), e.getValue() + " today", Ui.TXT); } }
+        hibCard();
         if (Extras.canDump(this)) {
             final LinearLayout pc = card("Per-app power and alarms"); line(pc, "Reading…", Ui.DIM);
             bg(() -> new Object[]{Sys.parsePower(Sys.dump("batterystats")), Sys.parseAlarms(Sys.dump("alarm"))}, o -> {
@@ -449,7 +450,7 @@ public class MainActivity extends Activity {
                 small(pc, "Experimental: parsed from `dumpsys`, whose format varies by phone.");
             });
         }
-        final LinearLayout list = card(null); line(list, "Loading… Tap an app to open its Force stop screen.", Ui.DIM);
+        final LinearLayout list = card(null); line(list, "Loading… Tap an app for its Force stop screen. Hold to hibernate it.", Ui.DIM);
         final Extras.Live live = Extras.loadLive(this);
         bg(() -> Usage.top24h(this, 30), l -> {
             list.removeAllViews(); if (l.isEmpty()) { line(list, "No app usage recorded yet.", Ui.DIM); return; }
@@ -461,7 +462,8 @@ public class MainActivity extends Activity {
                 box.addView(Ui.tv(this, Usage.label(this, pkg) + (est >= 1 ? String.format(Locale.US, "  ≈ %.0f%% of battery", est) : ""), 15, Ui.TXT, true));
                 thinBar(box, "In front", fg, max, Ui.ACC); if (Build.VERSION.SDK_INT >= 29) thinBar(box, "Background", bgd, max, Ui.BLUE);
                 thinBar(box, "Data, unseen", net, maxN, Ui.WARN, net < 1_000_000 ? "–" : net >= 1_000_000_000L ? String.format(Locale.US, "%.1f GB", net / 1e9) : net / 1_000_000 + " MB");
-                box.setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); list.addView(box);
+                box.setOnClickListener(v -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg));
+                box.setOnLongClickListener(v -> { boolean on = Hibernate.toggle(this, pkg); Toast.makeText(this, Usage.label(this, pkg) + (on ? " added to hibernate" : " removed from hibernate"), Toast.LENGTH_SHORT).show(); select(1, true); return true; }); list.addView(box);
             }
         });
     }
@@ -480,6 +482,17 @@ public class MainActivity extends Activity {
         if (!cs.isEmpty()) small(c, "Charging log, newest first:");
         for (int i = cs.size() - 1, k = 0; i >= 0 && k < 10; i--, k++) { Db.Sess x = cs.get(i); if (x.t1 <= x.t0) { k--; continue; }
             Ui.row(this, c, f.format(new Date(x.t0)), String.format(Locale.US, "%.0f→%.0f%% · %s%s", x.l0, x.l1, Ui.dur((x.t1 - x.t0) / 3.6e6), x.tmax != Db.NA ? String.format(Locale.US, " · %.0f °C", x.tmax / 10.0) : ""), Ui.TXT); }
+    }
+    void hibCard() {
+        LinearLayout c = card("Hibernate"); List<String> l = Hibernate.list(this);
+        if (l.isEmpty()) { line(c, "Hold an app in the list below to hibernate it: Batter ends its background activity while the screen is off.", Ui.TXT); return; }
+        StringBuilder b = new StringBuilder(); for (String p : l) b.append(b.length() > 0 ? ", " : "").append(Usage.label(this, p)); line(c, b.toString(), Ui.TXT);
+        final boolean au = P.b(this, "hibAuto", false);
+        Ui.btnIn(this, c, "Hibernate when screen is off: " + (au ? "on" : "off"), () -> { P.put(this, "hibAuto", !au); select(1, true); });
+        Ui.btnIn(this, c, "Hibernate now", () -> Toast.makeText(this, Hibernate.kill(this) + " apps asked to stop in the background", Toast.LENGTH_SHORT).show());
+        if (HibService.enabled(this)) Ui.btnIn(this, c, "Force stop all now", () -> { if (!Hibernate.forceAll(this)) Toast.makeText(this, "Nothing to stop", Toast.LENGTH_SHORT).show(); });
+        else Ui.btnIn(this, c, "Enable true Force stop (accessibility)", () -> open(Settings.ACTION_ACCESSIBILITY_SETTINGS, null));
+        small(c, "Hibernate ends background processes; an app can restart on its own alarms or pushes. Force stop blocks that until you open the app. It needs the accessibility service, taps only on App info screens, and works with English Settings only.");
     }
     void budgetCard(Insights.Report r) {
         long bh = P.l(this, "budgetH", -1); if (bh < 0 || r.last == null || r.last.plug != 0) return;
@@ -801,7 +814,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.34");
+        small(this.card(null), "Batter 2.35");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

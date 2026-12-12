@@ -1,1 +1,4 @@
-<resources><string name="widget_desc">Battery time left and plan, refreshed only when Batter takes a sample</string></resources>
+<resources>
+  <string name="widget_desc">Battery time left and plan, refreshed only when Batter takes a sample</string>
+  <string name="hib_desc">Lets Batter tap Force stop for the apps you chose to hibernate, only when you start it from the Apps tab. It reads nothing else.</string>
+</resources>
