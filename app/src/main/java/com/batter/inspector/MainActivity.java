@@ -190,12 +190,13 @@ public class MainActivity extends Activity {
             line(c, "Batter learns how you use your battery. Estimates start out typical and become yours within a day or two.", Ui.TXT);
             Ui.btnIn(this, c, "Got it", () -> { P.put(this, "onb", true); select(0, true); });
         }
-        if (r.learnHave < r.learnNeed || r.runsHave < r.runsNeed) {
-            LinearLayout c = card("Learning you");
-            line(c, "Personal estimates and alerts switch on once both are full.", Ui.TXT);
-            Ui.bar(this, c, "Hours observed", String.format(Locale.US, "%.1f / %d h", Math.min(r.hours, r.learnNeed), r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
+        if (r.hours < r.learnNeed || r.runsHave < r.runsNeed) {
+            boolean est = r.hours < r.learnNeed; // estimates need only the hours; standby alerts also need screen-off stretches
+            LinearLayout c = card(est ? "Learning you" : "Learning your standby");
+            line(c, est ? "Time-left estimates become personal once the hours bar is full. Until then they use a typical phone." : "Time-left estimates are already personal. Standby-drain alerts switch on once this fills.", Ui.TXT);
+            if (est) Ui.bar(this, c, "Hours observed", String.format(Locale.US, "%.1f / %d h", Math.floor(Math.min(r.hours, r.learnNeed) * 10) / 10, r.learnNeed), Math.min(1, r.hours / r.learnNeed), Ui.BLUE);
             Ui.bar(this, c, "Screen-off stretches seen", r.runsHave + " / " + r.runsNeed, Math.min(1.0, r.runsHave / (double) r.runsNeed), Ui.BLUE);
-            small(c, "Each time the screen stays off while unplugged counts once. These fill as you use the phone normally, so the hours bar can be full while this one is still filling.");
+            small(c, "A stretch is the screen staying off while unplugged for 1.5 hours or more. They fill as you use the phone normally.");
         }
         String st = Extras.status(r); if (st != null) line(card(null), st, Ui.TXT).setTypeface(null, android.graphics.Typeface.BOLD);
         safe("makeit", () -> makeItCard(r));
@@ -861,7 +862,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.43");
+        small(this.card(null), "Batter 2.44");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

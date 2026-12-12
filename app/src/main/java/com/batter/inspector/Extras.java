@@ -368,7 +368,7 @@ final class Extras {
     static String status(Insights.Report r) {
         if (r.last == null) return null; List<String> p = new ArrayList<>();
         Insights.Eta e = r.last.plug != 0 ? null : r.eta(r.last.lvl); if (e != null) p.add("~" + Ui.dur(e.h) + " left");
-        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) p.add("care " + Math.round(r.dw7.score()));
+        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) p.add("battery care " + Math.round(r.dw7.score()) + "/100");
         if (r.streak >= 2) p.add(r.streak + "-day streak");
         if (r.anom != null && r.anom.flag) p.add("standby drain unusual");
         if (r.last.temp != Db.NA && r.last.temp < 100) p.add("cold battery");
