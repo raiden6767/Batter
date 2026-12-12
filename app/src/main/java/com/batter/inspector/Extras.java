@@ -195,19 +195,26 @@ final class Extras {
      * mobile-data effect, self-correction), else "at this rate"; then, if the screen is on in an app Batter has priced, that app's rate; then the
      * level expected at the usual plug-in hour. Charging: speed over the last 90 min and time to 80% / full. Empty when there is not enough data.
      */
+    /** Not enough recent drain to measure (just unplugged, or under 3% dropped): fall back to your learned typical rate so the notification keeps its usual shape. */
+    static List<String> typical(Live L, Db.S last, int hr, int mi, int dow) {
+        List<String> out = new ArrayList<>(); if (!L.ok) return out;
+        double rate = last.scr == 1 ? L.on : L.off; if (!(rate > 0.05)) return out; Analytics.LF = L.lf;
+        out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, L.on, L.off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
+        return out;
+    }
     static List<String> lines(Live L, List<Db.S> recent, Db.S last, java.util.function.Function<String, String> label) {
         List<String> out = new ArrayList<>(); if (recent == null || last == null) return out;
         Calendar c = Calendar.getInstance(); c.setTimeInMillis(last.wall); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
         boolean plugged = last.plug != 0; Db.S first = null;
         for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if ((s.plug != 0) != plugged || s.boot != last.boot || s.wall < last.wall - (plugged ? 90 : 180) * 60000L) break; first = s; }
-        if (first == null || first == last) return out;
+        if (first == null || first == last) return plugged ? out : typical(L, last, hr, mi, dow);
         double h = (last.el - first.el) / (double) H;
         if (plugged) {
             double rise = last.lvl - first.lvl; if (h < 0.15 || rise < 2) return out; double rate = rise / h;
             boolean learned = false; for (double x : L.curve) if (!Double.isNaN(x)) learned = true;
             out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s %s", rate, last.lvl < 80 ? "80% in ~" + Ui.dur(chargeH(L.curve, last.lvl, 80, rate)) + " · " : "", Ui.dur(chargeH(L.curve, last.lvl, 100, rate)), learned ? "(from your past charges)" : "(slows near the top)")); return out;
         }
-        double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return out; double rate = drop / h;
+        double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return typical(L, last, hr, mi, dow); double rate = drop / h;
         double on = L.on, off = L.off; Analytics.LF = L.lf; boolean cold = last.temp != Db.NA && last.temp < 120 && !Double.isNaN(L.cold) && L.cold > 1.05; double cs = cold ? L.cold : 1;
         if (L.ok && (last.net == 1 || last.net == 2)) { double m = last.net == 2 ? 1 : 0; on = Math.max(0.1, on + (m - L.share) * L.onX); off = Math.max(0, off + (m - L.share) * L.offX); }
         if (L.ok) out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, cs) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
@@ -361,7 +368,7 @@ final class Extras {
     static String status(Insights.Report r) {
         if (r.last == null) return null; List<String> p = new ArrayList<>();
         Insights.Eta e = r.last.plug != 0 ? null : r.eta(r.last.lvl); if (e != null) p.add("~" + Ui.dur(e.h) + " left");
-        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) p.add("care " + Math.round(r.dw7.score()));
+        if (r.dw7 != null && !Double.isNaN(r.dw7.score())) p.add("battery care " + Math.round(r.dw7.score()) + "/100");
         if (r.streak >= 2) p.add(r.streak + "-day streak");
         if (r.anom != null && r.anom.flag) p.add("standby drain unusual");
         if (r.last.temp != Db.NA && r.last.temp < 100) p.add("cold battery");
