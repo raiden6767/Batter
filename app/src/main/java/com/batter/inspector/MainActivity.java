@@ -487,13 +487,20 @@ public class MainActivity extends Activity {
         final long lim = P.l(this, "profLvl", 0), from = P.l(this, "profFrom", -1), to = P.l(this, "profTo", -1); final boolean can = Profile.can(this);
         LinearLayout c = fold("Power saver profile", !can ? "Needs one-time setup" : lim <= 0 && from < 0 ? "Off" : (lim > 0 ? "≤ " + lim + "%" : "") + (lim > 0 && from >= 0 ? " · " : "") + (from >= 0 ? String.format(Locale.US, "%02d:00–%02d:00", from, to) : ""));
         if (!can) {
-            line(c, "Android only lets Batter switch Power saver after a one-time permission from a computer. Connect the phone with USB debugging on and run:", Ui.TXT); small(c, Profile.ADB);
+            line(c, "For Power saver: Android only lets Batter switch it after a one-time permission from a computer. Connect the phone with USB debugging on and run:", Ui.TXT); small(c, Profile.ADB);
             Ui.btnIn(this, c, "Copy the command", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("adb", Profile.ADB)); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
         }
         final long[] lv = {0, 15, 20, 30, 40}, st = {-1, 22, 23, 0, 1}, en = {-1, 6, 7, 8};
         Ui.btnIn(this, c, "Turn on at low battery: " + (lim <= 0 ? "off" : "≤ " + lim + "%") + " · change", () -> { int i = 0; for (int k = 0; k < lv.length; k++) if (lv[k] == lim) i = k; P.put(this, "profLvl", lv[(i + 1) % lv.length]); select(4, true); });
         Ui.btnIn(this, c, "Night window start: " + (from < 0 ? "off" : String.format(Locale.US, "%02d:00", from)) + " · change", () -> { int i = 0; for (int k = 0; k < st.length; k++) if (st[k] == from) i = k; long n = st[(i + 1) % st.length]; P.put(this, "profFrom", n); if (n >= 0 && to < 0) P.put(this, "profTo", 7L); select(4, true); });
         if (from >= 0) Ui.btnIn(this, c, "Night window end: " + String.format(Locale.US, "%02d:00", to) + " · change", () -> { int i = 0; for (int k = 0; k < en.length; k++) if (en[k] == to) i = k; P.put(this, "profTo", en[(i + 1) % en.length < 1 ? 1 : (i + 1) % en.length]); select(4, true); });
+        if (!Profile.canSys(this)) Ui.btnIn(this, c, "Allow changing brightness and refresh rate", () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        else {
+            final long br = P.l(this, "profBr", 0); final boolean hz = P.b(this, "profHz", false); final long[] bo = {0, 20, 30, 50};
+            Ui.btnIn(this, c, "Cap brightness at: " + (br <= 0 ? "off" : br + "%") + " · change", () -> { int i = 0; for (int k = 0; k < bo.length; k++) if (bo[k] == br) i = k; P.put(this, "profBr", bo[(i + 1) % bo.length]); select(4, true); });
+            Ui.btnIn(this, c, "Lock refresh rate to 60 Hz: " + (hz ? "on" : "off"), () -> { P.put(this, "profHz", !hz); select(4, true); });
+            small(c, "Brightness only changes if it is on manual (adaptive brightness ignores it) and only lowers it; Batter restores your level after. The 60 Hz setting works on phones that use the standard Android refresh-rate setting; Samsung and some others ignore it.");
+        }
         small(c, "Checked each time Batter samples (every 15 to 60 min), so a window can start late. Batter only turns Power saver off again if it turned it on, and never while charging.");
     }
     void hibCard() {
@@ -828,7 +835,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.36");
+        small(this.card(null), "Batter 2.37");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
