@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/w_bg" android:padding="12dp" android:gravity="top">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/w_pct" style="@style/WNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="30sp" android:text="86%"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+      <TextView android:id="@+id/w_head" style="@style/WTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="7 h 20 min left"/>
+      <TextView android:id="@+id/w_sub" style="@style/WBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Draining 8.2 %/h"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_hib" style="@style/WLink" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Hibernate" android:visibility="gone"/>
+  </LinearLayout>
+  <ImageView android:id="@+id/w_chart" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp" android:scaleType="fitXY" android:tint="@color/w_accent" android:contentDescription="Battery level over the last 24 hours" android:src="@drawable/w_chart_sample"/>
+  <LinearLayout android:id="@+id/w_axis" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="4dp">
+    <TextView style="@style/WLabel" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="24 h ago"/>
+    <TextView android:id="@+id/w_range" style="@style/WLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="now"/>
+  </LinearLayout>
+</LinearLayout>
