@@ -58,4 +58,14 @@ public class FeaturesTest {
     @Test public void healthAndStateFailSoftOffDevice() {
         Sys.Health h = Sys.health(ctx); assertNotNull(h); assertNotNull(Sys.state(ctx)); Sys.logExits(ctx);
     }
+
+    @Test public void powerSaverRule() {
+        assertTrue(Profile.want(25, 0, 30, -1, -1, 12));   // low and unplugged
+        assertFalse(Profile.want(25, 1, 30, -1, -1, 12));  // charging
+        assertFalse(Profile.want(80, 0, 30, -1, -1, 12));
+        assertTrue(Profile.want(80, 0, 0, 22, 7, 23));     // window wraps midnight
+        assertTrue(Profile.want(80, 0, 0, 22, 7, 3));
+        assertFalse(Profile.want(80, 0, 0, 22, 7, 12));
+        assertFalse(Profile.want(80, 0, 0, -1, -1, 3));
+    }
 }

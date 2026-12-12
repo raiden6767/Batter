@@ -483,6 +483,19 @@ public class MainActivity extends Activity {
         for (int i = cs.size() - 1, k = 0; i >= 0 && k < 10; i--, k++) { Db.Sess x = cs.get(i); if (x.t1 <= x.t0) { k--; continue; }
             Ui.row(this, c, f.format(new Date(x.t0)), String.format(Locale.US, "%.0f→%.0f%% · %s%s", x.l0, x.l1, Ui.dur((x.t1 - x.t0) / 3.6e6), x.tmax != Db.NA ? String.format(Locale.US, " · %.0f °C", x.tmax / 10.0) : ""), Ui.TXT); }
     }
+    void profileFold() {
+        final long lim = P.l(this, "profLvl", 0), from = P.l(this, "profFrom", -1), to = P.l(this, "profTo", -1); final boolean can = Profile.can(this);
+        LinearLayout c = fold("Power saver profile", !can ? "Needs one-time setup" : lim <= 0 && from < 0 ? "Off" : (lim > 0 ? "≤ " + lim + "%" : "") + (lim > 0 && from >= 0 ? " · " : "") + (from >= 0 ? String.format(Locale.US, "%02d:00–%02d:00", from, to) : ""));
+        if (!can) {
+            line(c, "Android only lets Batter switch Power saver after a one-time permission from a computer. Connect the phone with USB debugging on and run:", Ui.TXT); small(c, Profile.ADB);
+            Ui.btnIn(this, c, "Copy the command", () -> { ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("adb", Profile.ADB)); Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show(); });
+        }
+        final long[] lv = {0, 15, 20, 30, 40}, st = {-1, 22, 23, 0, 1}, en = {-1, 6, 7, 8};
+        Ui.btnIn(this, c, "Turn on at low battery: " + (lim <= 0 ? "off" : "≤ " + lim + "%") + " · change", () -> { int i = 0; for (int k = 0; k < lv.length; k++) if (lv[k] == lim) i = k; P.put(this, "profLvl", lv[(i + 1) % lv.length]); select(4, true); });
+        Ui.btnIn(this, c, "Night window start: " + (from < 0 ? "off" : String.format(Locale.US, "%02d:00", from)) + " · change", () -> { int i = 0; for (int k = 0; k < st.length; k++) if (st[k] == from) i = k; long n = st[(i + 1) % st.length]; P.put(this, "profFrom", n); if (n >= 0 && to < 0) P.put(this, "profTo", 7L); select(4, true); });
+        if (from >= 0) Ui.btnIn(this, c, "Night window end: " + String.format(Locale.US, "%02d:00", to) + " · change", () -> { int i = 0; for (int k = 0; k < en.length; k++) if (en[k] == to) i = k; P.put(this, "profTo", en[(i + 1) % en.length < 1 ? 1 : (i + 1) % en.length]); select(4, true); });
+        small(c, "Checked each time Batter samples (every 15 to 60 min), so a window can start late. Batter only turns Power saver off again if it turned it on, and never while charging.");
+    }
     void hibCard() {
         LinearLayout c = card("Hibernate"); List<String> l = Hibernate.list(this);
         if (l.isEmpty()) { line(c, "Hold an app in the list below to hibernate it: Batter ends its background activity while the screen is off.", Ui.TXT); return; }
@@ -735,6 +748,7 @@ public class MainActivity extends Activity {
         if (rl > 0) { final boolean ld = P.b(this, "chgLoud", false); Ui.btnIn(this, c, "Alert style: " + (ld ? "loud alarm" : "quiet notification"), () -> { P.put(this, "chgLoud", !ld); select(4, true); }); }
         Ui.btnIn(this, c, "Reliable mode: " + (rel ? "on" : "off"), () -> { P.put(this, "reliable", !rel); if (rel) MonitorService.stop(this); else MonitorService.start(this, 0); select(4, true); });
 
+        profileFold();
         c = fold("Alerts", "Choose which alerts you get");
         for (String[] a : Extras.ALERTS) { final boolean on = P.b(this, "al_" + a[0], true); Ui.btnIn(this, c, a[1] + ": " + (on ? "on" : "off"), () -> { P.put(this, "al_" + a[0], !on); select(4, true); }); }
         final boolean qh = P.b(this, "quiet", false);
@@ -814,7 +828,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.35");
+        small(this.card(null), "Batter 2.36");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
