@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="WNum"><item name="android:textColor">@color/w_on</item><item name="android:textStyle">bold</item><item name="android:includeFontPadding">false</item><item name="android:maxLines">1</item></style>
+  <style name="WTitle"><item name="android:textColor">@color/w_on</item><item name="android:textSize">16sp</item><item name="android:textStyle">bold</item><item name="android:maxLines">1</item><item name="android:ellipsize">end</item></style>
+  <style name="WBody"><item name="android:textColor">@color/w_dim</item><item name="android:textSize">12sp</item><item name="android:maxLines">1</item><item name="android:ellipsize">end</item></style>
+  <style name="WLabel"><item name="android:textColor">@color/w_dim</item><item name="android:textSize">11sp</item><item name="android:maxLines">1</item></style>
+  <style name="WValue"><item name="android:textColor">@color/w_on</item><item name="android:textSize">15sp</item><item name="android:textStyle">bold</item><item name="android:maxLines">1</item><item name="android:ellipsize">end</item></style>
+  <style name="WLink"><item name="android:textColor">@color/w_accent</item><item name="android:textSize">12sp</item><item name="android:textStyle">bold</item><item name="android:minHeight">48dp</item><item name="android:gravity">center_vertical</item><item name="android:paddingStart">8dp</item><item name="android:maxLines">1</item></style>
+  <style name="WBar" parent="@android:style/Widget.ProgressBar.Horizontal"><item name="android:progressDrawable">@drawable/w_bar</item><item name="android:minHeight">6dp</item><item name="android:maxHeight">6dp</item><item name="android:max">100</item></style>
+</resources>

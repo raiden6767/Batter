@@ -1,4 +1,4 @@
 package com.batter.inspector;
 
-/** Apps widget; drawn by WidgetArt through Widget.update. */
+/** Apps widget; built by Widget.build. */
 public class WidgetApps extends Widget { }

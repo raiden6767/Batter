@@ -1,4 +1,4 @@
 package com.batter.inspector;
 
-/** Now widget; drawn by WidgetArt through Widget.update. */
+/** Now widget; built by Widget.build. */
 public class WidgetNow extends Widget { }

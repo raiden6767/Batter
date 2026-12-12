@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget palette. Plain values are the fallback; the -v31 files point at the wallpaper-derived Material You roles so every launcher skin tints the widgets to its theme. -->
+<resources>
+  <color name="w_surface">#F4F4F0</color>
+  <color name="w_on">#1B1C1A</color>
+  <color name="w_dim">#5C5F58</color>
+  <color name="w_track">#D8DAD3</color>
+  <color name="w_accent">#2F7D32</color>
+  <color name="w_charge">#1565C0</color>
+  <color name="w_warn">#B26A00</color>
+  <color name="w_bad">#BA1A1A</color>
+</resources>

@@ -40,6 +40,15 @@ public class ShotTest {
         try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), name + ".png"))) { bm.compress(Bitmap.CompressFormat.PNG, 100, o); }
     }
 
+    /** Applies the real RemoteViews into a view, as a launcher host would, and draws it on a surface-coloured card. */
+    void widgetPng(String name, int kind, int wDp, int hDp, boolean lock) throws Exception {
+        float d = ctx.getResources().getDisplayMetrics().density; int w = Math.round(wDp * d), h = Math.round(hDp * d);
+        android.widget.FrameLayout host = new android.widget.FrameLayout(ctx); View v = Widget.build(ctx, kind, wDp, hDp, lock).apply(ctx, host); host.addView(v);
+        host.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)); host.layout(0, 0, w, h);
+        Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(bm); c.drawColor(0xFF777777); host.draw(c);
+        try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "widget_" + name + ".png"))) { bm.compress(Bitmap.CompressFormat.PNG, 100, o); }
+    }
+
     @Test public void shots() throws Exception {
         Assume.assumeTrue(System.getenv("SHOTS_DIR") != null);
         Db.reset(ctx); P.sp(ctx).edit().clear().commit(); P.put(ctx, "onb", true);
@@ -57,9 +66,10 @@ public class ShotTest {
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Insights.Report r = Insights.get(ctx);
         a.opened.add("Monitoring"); a.opened.add("System state"); a.opened.add("Battery health sources");
         try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "sharecard.png"))) { ShareCard.draw(Ui.disp(ctx), ls, r.eta(ls.lvl) == null ? "" : "≈ " + Ui.dur(r.eta(ls.lvl).h) + " left", r.fit.on, r.fit.off, r.health == null ? Double.NaN : r.health.indexPct, Db.get(ctx).since(now - 7 * 86400000L, false)).compress(Bitmap.CompressFormat.PNG, 100, o); }
-        WidgetArt.forceTop = Arrays.asList(new Object[]{"com.example.video", 5400000L}, new Object[]{"com.example.chat", 2700000L}, new Object[]{"com.example.maps", 900000L});
-        String[] wn = {"glance", "level", "now", "apps", "chart"};
-        for (int k = 0; k < wn.length; k++) try (FileOutputStream o = new FileOutputStream(new File(System.getenv("SHOTS_DIR"), "widget_" + wn[k] + ".png"))) { WidgetArt.render(ctx, k, WidgetArt.SIZE[k][0], WidgetArt.SIZE[k][1]).compress(Bitmap.CompressFormat.PNG, 100, o); }
+        Widget.forceTop = Arrays.asList(new Object[]{"com.example.video", 5400000L}, new Object[]{"com.example.chat", 2700000L}, new Object[]{"com.example.maps", 900000L}, new Object[]{"com.example.mail", 600000L});
+        String[] wn = {"glance", "level", "now", "apps", "chart", "time"}; int[][] sz = {{250, 102}, {110, 110}, {250, 110}, {250, 220}, {250, 220}, {130, 102}};
+        for (int k = 0; k < wn.length; k++) widgetPng(wn[k], k, sz[k][0], sz[k][1], false);
+        widgetPng("glance_small", 0, 130, 70, false); widgetPng("glance_wide", 0, 300, 70, false); widgetPng("level_tall", 1, 110, 160, false); widgetPng("chart_big", 4, 300, 300, false); widgetPng("time_short", 5, 130, 60, false); widgetPng("now_tall", 2, 250, 160, false); widgetPng("apps_short", 3, 250, 110, false); widgetPng("chart_short", 4, 250, 110, false); widgetPng("lock_glance", 0, 250, 70, true); widgetPng("lock_time", 5, 130, 60, true);
         for (int t : new int[]{0, 1, 3, 4}) {
             a.select(t, false); dropLoading(a.getWindow().getDecorView());
             switch (t) { case 0: a.fillNow(r); break; case 1: a.fillHistory(r, Db.get(ctx).since(now - 72 * 3600000L, false), 72); break; case 3: a.fillInsights(r); break; case 4: a.fillDevice(r); break; default: break; }

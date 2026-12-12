@@ -1,4 +1,4 @@
 package com.batter.inspector;
 
-/** Level widget; drawn by WidgetArt through Widget.update. */
+/** Level widget; built by Widget.build. */
 public class WidgetLevel extends Widget { }

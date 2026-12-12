@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/w_bg" android:padding="12dp" android:gravity="center_vertical">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/w_pct" style="@style/WNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="32sp" android:text="86%"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+      <TextView android:id="@+id/w_head" style="@style/WTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="7 h 20 min left"/>
+      <TextView android:id="@+id/w_sub" style="@style/WBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Draining 8.2 %/h"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_temp" style="@style/WValue" android:layout_marginStart="8dp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="31.2 °C"/>
+  </LinearLayout>
+  <ProgressBar android:id="@+id/w_bar" style="@style/WBar" android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="8dp" android:progress="86"/>
+</LinearLayout>
