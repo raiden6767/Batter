@@ -29,7 +29,7 @@ public class HibService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         try {
             if (!P.b(this, "hibRun", false)) return;
-            AccessibilityNodeInfo root = getRootInActive(); if (root == null) return;
+            AccessibilityNodeInfo root = getRootInActiveWindow(); if (root == null) return;
             long stage = P.l(this, "hibStage", 0);
             if (stage == 0) {
                 if (root.findAccessibilityNodeInfosByText("Force stop").isEmpty()) return; // not the App info page yet
