@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/w_bg" android:padding="12dp" android:gravity="center_vertical">
+  <TextView android:id="@+id/w_label" style="@style/WLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Battery left"/>
+  <TextView android:id="@+id/w_head" style="@style/WNum" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="28sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="14sp" android:autoSizeMaxTextSize="28sp" android:autoSizeStepGranularity="1sp" android:text="7 h 20 min"/>
+  <TextView android:id="@+id/w_sub" style="@style/WBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="86% now"/>
+</LinearLayout>

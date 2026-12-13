@@ -34,13 +34,29 @@
         <action android:name="android.intent.action.BATTERY_OKAY"/>
       </intent-filter>
     </receiver>
-    <receiver android:name=".Widget" android:exported="true">
+    <receiver android:name=".Widget" android:exported="true" android:label="Batter glance">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
     </receiver>
-    <receiver android:name=".WidgetLarge" android:exported="true" android:label="Batter with chart">
+    <receiver android:name=".WidgetLarge" android:exported="true" android:label="Batter chart">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_large_info"/>
+    </receiver>
+    <receiver android:name=".WidgetLevel" android:exported="true" android:label="Batter level">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_level_info"/>
+    </receiver>
+    <receiver android:name=".WidgetTime" android:exported="true" android:label="Batter time left">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_time_info"/>
+    </receiver>
+    <receiver android:name=".WidgetNow" android:exported="true" android:label="Batter now">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now_info"/>
+    </receiver>
+    <receiver android:name=".WidgetApps" android:exported="true" android:label="Batter apps">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_apps_info"/>
     </receiver>
     <service android:name=".HibService" android:exported="true" android:label="Batter hibernate" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
       <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

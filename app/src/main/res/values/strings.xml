@@ -1,4 +1,9 @@
 <resources>
-  <string name="widget_desc">Battery time left and plan, refreshed only when Batter takes a sample</string>
+  <string name="wd_glance">Level, time left and what is draining, in one row. Also works on the lock screen.</string>
+  <string name="wd_level">Big level with a bar, time left, temperature and power. Also works on the lock screen.</string>
+  <string name="wd_time">Just the time left, large and readable. Made for the lock screen, works on the home screen too.</string>
+  <string name="wd_now">Level, time left, current, power, voltage and temperature, plus the live drain line.</string>
+  <string name="wd_apps">The apps that used the most screen time today, with bars.</string>
+  <string name="wd_chart">The last 24 hours of battery level with time left and the live drain line.</string>
   <string name="hib_desc">Lets Batter tap Force stop for the apps you chose to hibernate, only when you start it from the Apps tab. It reads nothing else.</string>
 </resources>

@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the launcher's own corner radius, so the widget matches icons and every other widget on the skin. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="@color/w_surface"/><corners android:radius="@android:dimen/system_app_widget_background_radius"/></shape>
