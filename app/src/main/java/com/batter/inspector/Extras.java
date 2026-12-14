@@ -195,11 +195,11 @@ final class Extras {
      * mobile-data effect, self-correction), else "at this rate"; then, if the screen is on in an app Batter has priced, that app's rate; then the
      * level expected at the usual plug-in hour. Charging: speed over the last 90 min and time to 80% / full. Empty when there is not enough data.
      */
-    /** Not enough recent drain to measure (just unplugged, or under 3% dropped): fall back to your learned typical rate so the notification keeps its usual shape. */
+    /** Not enough recent drain to measure (just unplugged, or under 3% dropped): fall back to your learned typical rate so the notification keeps its usual shape. Worded "Typically" because it is your learned rate, not a measurement of the last few minutes. */
     static List<String> typical(Live L, Db.S last, int hr, int mi, int dow) {
         List<String> out = new ArrayList<>(); if (!L.ok) return out;
         double rate = last.scr == 1 ? L.on : L.off; if (!(rate > 0.05)) return out; Analytics.LF = L.lf;
-        out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, L.on, L.off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
+        out.add(String.format(Locale.US, "Typically %.1f %%/h screen %s · ~%s left", rate, last.scr == 1 ? "on" : "off", Ui.dur(Analytics.runtime(last.lvl, L.on, L.off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
         return out;
     }
     static List<String> lines(Live L, List<Db.S> recent, Db.S last, java.util.function.Function<String, String> label) {
