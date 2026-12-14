@@ -160,7 +160,7 @@ final class Extras {
 
     // ------------------------------------------------------------------ live notification state
     /** What the notification needs from the analysis, saved after each analysis so the sampler never has to run one. */
-    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(), lf = {1, 1, 1, 1}; double cold = Double.NaN; boolean ok; }
+    static final class Live { double on, off, fb, bias, offX, onX, share; int plugH = -1; double[][] fw = new double[2][24]; Map<String, Double> app = new HashMap<>(); double[] curve = noCurve(), lf = {1, 1, 1, 1}; double cold = Double.NaN, cap = Double.NaN; Units u; boolean ok; }
 
     static void saveLive(Context c, Insights.Report r) {
         StringBuilder b = new StringBuilder();
@@ -172,6 +172,7 @@ final class Extras {
         for (Insights.AppA a : r.apps) if (a.rate >= 1 && a.pkg.indexOf('=') < 0 && a.pkg.indexOf(',') < 0) { b.append(first ? "" : ",").append(a.pkg).append('=').append(a.rate); first = false; }
         b.append('|'); for (int k = 0; k < 4; k++) b.append(r.curve == null ? Double.NaN : r.curve[k]).append(k < 3 ? "," : "");
         b.append('|'); for (int k = 0; k < 4; k++) b.append(r.lf[k]).append(','); b.append(r.cold);
+        b.append('|').append(r.cap != null && !Double.isNaN(r.cap.med) ? r.cap.med : !Double.isNaN(r.rated) && r.rated > 0 ? r.rated : Double.NaN); // capacity for the drain estimators
         P.put(c, "live", b.toString());
     }
 
@@ -185,6 +186,8 @@ final class Extras {
             if (!sec[2].isEmpty()) for (String a : sec[2].split(",")) { int e = a.lastIndexOf('='); if (e > 0) L.app.put(a.substring(0, e), Double.parseDouble(a.substring(e + 1))); }
             if (sec.length >= 4) { String[] cv = sec[3].split(","); if (cv.length == 4) for (int i = 0; i < 4; i++) L.curve[i] = Double.parseDouble(cv[i]); }
             if (sec.length >= 5) { String[] lf = sec[4].split(","); if (lf.length == 5) { for (int i = 0; i < 4; i++) L.lf[i] = Double.parseDouble(lf[i]); L.cold = Double.parseDouble(lf[4]); } }
+            if (sec.length >= 6 && !sec[5].isEmpty()) L.cap = Double.parseDouble(sec[5]);
+            L.u = new Units(c); if (!(L.cap > 0)) L.cap = Insights.ratedCapacity(c);
             L.ok = !Double.isNaN(L.on) && !Double.isNaN(L.off) && L.on > 0 && L.off >= 0;
         } catch (RuntimeException e) { L.ok = false; }
         return L;
@@ -195,26 +198,27 @@ final class Extras {
      * mobile-data effect, self-correction), else "at this rate"; then, if the screen is on in an app Batter has priced, that app's rate; then the
      * level expected at the usual plug-in hour. Charging: speed over the last 90 min and time to 80% / full. Empty when there is not enough data.
      */
-    /** Not enough recent drain to measure (just unplugged, or under 3% dropped): fall back to your learned typical rate so the notification keeps its usual shape. */
+    /** Not enough recent drain to measure (just unplugged, or under 3% dropped): fall back to your learned typical rate so the notification keeps its usual shape. Worded "Typically" because it is your learned rate, not a measurement of the last few minutes. */
     static List<String> typical(Live L, Db.S last, int hr, int mi, int dow) {
         List<String> out = new ArrayList<>(); if (!L.ok) return out;
         double rate = last.scr == 1 ? L.on : L.off; if (!(rate > 0.05)) return out; Analytics.LF = L.lf;
-        out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, L.on, L.off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
+        out.add(String.format(Locale.US, "Typically %.1f %%/h screen %s · ~%s left", rate, last.scr == 1 ? "on" : "off", Ui.dur(Analytics.runtime(last.lvl, L.on, L.off, L.fw, L.fb, dow, hr, mi, 1) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
         return out;
     }
     static List<String> lines(Live L, List<Db.S> recent, Db.S last, java.util.function.Function<String, String> label) {
         List<String> out = new ArrayList<>(); if (recent == null || last == null) return out;
         Calendar c = Calendar.getInstance(); c.setTimeInMillis(last.wall); int hr = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE), dow = c.get(Calendar.DAY_OF_WEEK);
-        boolean plugged = last.plug != 0; Db.S first = null;
-        for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if ((s.plug != 0) != plugged || s.boot != last.boot || s.wall < last.wall - (plugged ? 90 : 180) * 60000L) break; first = s; }
+        boolean plugged = last.plug != 0; Db.S first = null; int fi = recent.size();
+        for (int i = recent.size() - 1; i >= 0; i--) { Db.S s = recent.get(i); if ((s.plug != 0) != plugged || s.boot != last.boot || s.wall < last.wall - (plugged ? 90 : 180) * 60000L) break; first = s; fi = i; }
         if (first == null || first == last) return plugged ? out : typical(L, last, hr, mi, dow);
-        double h = (last.el - first.el) / (double) H;
         if (plugged) {
+            double h = (last.el - first.el) / (double) H;
             double rise = last.lvl - first.lvl; if (h < 0.15 || rise < 2) return out; double rate = rise / h;
             boolean learned = false; for (double x : L.curve) if (!Double.isNaN(x)) learned = true;
             out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s %s", rate, last.lvl < 80 ? "80% in ~" + Ui.dur(chargeH(L.curve, last.lvl, 80, rate)) + " · " : "", Ui.dur(chargeH(L.curve, last.lvl, 100, rate)), learned ? "(from your past charges)" : "(slows near the top)")); return out;
         }
-        double drop = first.lvl - last.lvl; if (h < 0.4 || drop < 3) return typical(L, last, hr, mi, dow); double rate = drop / h;
+        Drain.Est e = Drain.measure(recent.subList(fi, recent.size()), L.u, L.cap); if (e == null || e.w < 0.34) return typical(L, last, hr, mi, dow); // too little moved to call it a measurement
+        double prior = !L.ok ? Double.NaN : last.scr == 1 ? (L.app.containsKey(last.top) ? L.app.get(last.top) : L.on) : L.off, rate = Double.isNaN(prior) ? e.rate : e.w * e.rate + (1 - e.w) * prior; // eases from your typical rate to the measured one as evidence builds
         double on = L.on, off = L.off; Analytics.LF = L.lf; boolean cold = last.temp != Db.NA && last.temp < 120 && !Double.isNaN(L.cold) && L.cold > 1.05; double cs = cold ? L.cold : 1;
         if (L.ok && (last.net == 1 || last.net == 2)) { double m = last.net == 2 ? 1 : 0; on = Math.max(0.1, on + (m - L.share) * L.onX); off = Math.max(0, off + (m - L.share) * L.offX); }
         if (L.ok) out.add(String.format(Locale.US, "%.1f %%/h · ~%s left", rate, Ui.dur(Analytics.runtime(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, cs) * (1 + Math.max(-0.4, Math.min(0.6, L.bias))))));
