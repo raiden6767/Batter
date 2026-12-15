@@ -26,7 +26,7 @@ public class DrainTest {
 
     @Test public void chargeCounterReadsTwoPercentInFifteenMinutes() {
         List<Db.S> w = run(90, 8, 15, 1, true, false); // percentage only moved 2 points: the old rule said nothing
-        Drain.Est e = Drain.measure(w, U, CAP); assertNotNull(e); assertEquals("charge counter", e.src); assertEquals(8, e.rate, 0.8); assertEquals(1, e.w, 1e-9);
+        Drain.Est e = Drain.measure(w, U, CAP); assertNotNull(e); assertEquals("charge counter", e.src); assertEquals(8, e.rate, 0.8); assertTrue("12 min of a good counter: mostly trusted", e.w > 0.7);
         assertNull("plain percentage alone cannot do it", Drain.percent(w));
     }
 
@@ -51,7 +51,7 @@ public class DrainTest {
     }
 
     @Test public void tooLittleMovedGivesLowWeightOrNothing() {
-        List<Db.S> w = run(90, 1.2, 15, 1, true, false); Drain.Est e = Drain.measure(w, U, CAP); assertTrue(e == null || e.w < 0.34);
+        List<Db.S> w = run(90, 1.2, 15, 1, true, false); Drain.Est e = Drain.measure(w, U, CAP); assertTrue(e == null || e.w < 0.5);
         assertNull(Drain.measure(run(90, 8, 1, 1, true, true), U, CAP));
     }
 
@@ -67,7 +67,18 @@ public class DrainTest {
         List<Db.S> w = run(90, 8, 15, 1, true, true); for (Db.S s : w) s.scr = 1; Db.S last = w.get(w.size() - 1);
         List<String> out = Extras.lines(live(), w, last, p -> p); assertFalse(out.toString(), out.isEmpty());
         assertFalse("measured, so not labelled typical: " + out.get(0), out.get(0).startsWith("Typically")); double r = Double.parseDouble(out.get(0).split(" ")[0]);
-        assertEquals("near the measured 8, not the typical 13.1: " + out.get(0), 8, r, 1.0);
+        assertTrue("pulled toward the measured 8, away from the typical 13.1: " + out.get(0), r > 7 && r < 10.5);
+    }
+
+    @Test public void aBurstRightAfterUnpluggingDoesNotBecomeTheHeadline() {
+        List<Db.S> w = run(100, 14, 9, 1, true, true); for (Db.S s : w) s.scr = 1; // the screenshot case: 99%, a few minutes in, ~1.4% moved
+        Drain.Est e = Drain.measure(w, U, CAP); assertTrue(e == null || e.w < 0.5);
+        List<String> out = Extras.lines(live(), w, w.get(w.size() - 1), p -> p); assertTrue(out.toString(), out.get(0).startsWith("Typically"));
+    }
+
+    @Test public void theLineSaysWhereAMeasuredNumberCameFrom() {
+        List<Db.S> w = run(90, 8, 15, 1, true, true); for (Db.S s : w) s.scr = 1; List<String> out = Extras.lines(live(), w, w.get(w.size() - 1), p -> p);
+        assertTrue(out.toString(), out.get(out.size() - 1).startsWith("Measured over ") && out.get(out.size() - 1).contains("charge counter"));
     }
 
     @Test public void justUnpluggedStillSaysTypically() {

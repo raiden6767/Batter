@@ -217,7 +217,7 @@ final class Extras {
             boolean learned = false; for (double x : L.curve) if (!Double.isNaN(x)) learned = true;
             out.add(String.format(Locale.US, "+%.0f %%/h · %sfull in ~%s %s", rate, last.lvl < 80 ? "80% in ~" + Ui.dur(chargeH(L.curve, last.lvl, 80, rate)) + " · " : "", Ui.dur(chargeH(L.curve, last.lvl, 100, rate)), learned ? "(from your past charges)" : "(slows near the top)")); return out;
         }
-        Drain.Est e = Drain.measure(recent.subList(fi, recent.size()), L.u, L.cap); if (e == null || e.w < 0.34) return typical(L, last, hr, mi, dow); // too little moved to call it a measurement
+        Drain.Est e = Drain.measure(recent.subList(fi, recent.size()), L.u, L.cap); if (e == null || e.w < 0.5) return typical(L, last, hr, mi, dow); // too little moved to call it a measurement
         double prior = !L.ok ? Double.NaN : last.scr == 1 ? (L.app.containsKey(last.top) ? L.app.get(last.top) : L.on) : L.off, rate = Double.isNaN(prior) ? e.rate : e.w * e.rate + (1 - e.w) * prior; // eases from your typical rate to the measured one as evidence builds
         double on = L.on, off = L.off; Analytics.LF = L.lf; boolean cold = last.temp != Db.NA && last.temp < 120 && !Double.isNaN(L.cold) && L.cold > 1.05; double cs = cold ? L.cold : 1;
         if (L.ok && (last.net == 1 || last.net == 2)) { double m = last.net == 2 ? 1 : 0; on = Math.max(0.1, on + (m - L.share) * L.onX); off = Math.max(0, off + (m - L.share) * L.offX); }
@@ -230,6 +230,7 @@ final class Extras {
             if (dh <= 20) { double lv = Analytics.levelAfter(last.lvl, on, off, L.fw, L.fb, dow, hr, mi, dh, 1); double sv = 0.5 * (on - off); out.add(String.format(Locale.US, "%s≈ %.0f%% at your usual %02d:00 charge%s", lv < 10 ? "Low: " : "", lv, L.plugH, lv < 15 && sv >= 1 ? String.format(Locale.US, " · 30 min less screen ≈ +%.0f%%", sv) : "")); }
         }
         if (last.temp != Db.NA && last.temp < 100) out.add(cold ? String.format(Locale.US, "Cold battery (%.0f °C): your drain runs about ×%.1f when it is this cold, included above", last.temp / 10.0, L.cold) : String.format(Locale.US, "Cold battery (%.0f °C): cold lowers usable capacity, so real time left may be shorter", last.temp / 10.0));
+        out.add(String.format(Locale.US, "Measured over %.0f min from the %s (%.0f%% of the figure above; the rest is your typical rate)", e.span * 60, e.src, e.w * 100)); // so a surprising number can be traced
         return out;
     }
 
