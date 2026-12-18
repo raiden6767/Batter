@@ -710,6 +710,15 @@ final class Insights {
         return Analytics.thermal(t, T, P, l);
     }
 
+    /** Hour (0-23) the user usually stops using the phone for the night: the first hour from 20:00 on whose screen-on share is under 8% and stays under for the next two. -1 until learned. */
+    static int bedtime(Report r) {
+        if (r.f24 == null || r.hours < 24) return -1;
+        for (int k = 20; k < 30; k++) { boolean q = true; for (int j = 0; j < 3; j++) { double f = r.f24[(k + j) % 24]; q &= !Double.isNaN(f) && f < 0.08; } if (q) return k % 24; }
+        return -1;
+    }
+    /** The battery-budget target hour: the saved choice, or your learned bedtime when set to auto (-2). -1 = off. */
+    static long budgetHour(Context c, Report r) { long b = P.l(c, "budgetH", -1); return b == -2 ? bedtime(r) : b; }
+
     /** Does current_now agree with the charge counter? Integrates |current| over unplugged diagnostic runs and compares with the counter's change. ~1.0 = consistent units and scale. */
     static void currentCheck(List<Db.S> all, Units u, Audit a) {
         List<Double> ratios = new ArrayList<>(); int i = 0;
