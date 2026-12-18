@@ -559,7 +559,7 @@ public class MainActivity extends Activity {
         small(c, "Hibernate ends background processes; an app can restart on its own alarms or pushes. Force stop blocks that until you open the app. It needs the accessibility service, taps only on App info screens, and works with English Settings only.");
     }
     void budgetCard(Insights.Report r) {
-        long bh = P.l(this, "budgetH", -1); if (bh < 0 || r.last == null || r.last.plug != 0) return;
+        long bh = Insights.budgetHour(this, r); if (bh < 0 || r.last == null || r.last.plug != 0) return;
         Calendar c0 = Calendar.getInstance(); double nowH = c0.get(Calendar.HOUR_OF_DAY) + c0.get(Calendar.MINUTE) / 60.0, dh = bh - nowH; if (dh <= 0.25) dh += 24;
         Insights.Plan p = Insights.plan2(r, dh, 1); if (p == null) return;
         LinearLayout c = card(String.format(Locale.US, "Make it to %02d:00", bh));
@@ -650,7 +650,7 @@ public class MainActivity extends Activity {
     }
     /** Three quick targets (a few hours ahead): expected level, the chance of staying above 10%, and the screen cut needed when short. */
     void makeItCard(Insights.Report r) {
-        if (r.last == null || r.last.plug != 0 || P.l(this, "budgetH", -1) >= 0) return; Calendar c0 = Calendar.getInstance(); double nowH = c0.get(Calendar.HOUR_OF_DAY) + c0.get(Calendar.MINUTE) / 60.0;
+        if (r.last == null || r.last.plug != 0 || Insights.budgetHour(this, r) >= 0) return; Calendar c0 = Calendar.getInstance(); double nowH = c0.get(Calendar.HOUR_OF_DAY) + c0.get(Calendar.MINUTE) / 60.0;
         LinearLayout c = null; double perMin = (r.fit.on - r.fit.off) / 60;
         for (int add : new int[]{3, 6, 10}) {
             int tgt = (int) Math.ceil(nowH) + add; double dh = tgt - nowH; Insights.Plan p = Insights.plan2(r, dh, 1); if (p == null) return; if (c == null) c = card("Can I make it?");
@@ -792,8 +792,8 @@ public class MainActivity extends Activity {
         Ui.btnIn(this, c, "Drain alerts: " + (al ? "on" : "off"), () -> { P.put(this, "alerts", !al); select(4, true); });
         Ui.btnIn(this, c, "“You can unplug now” tips: " + (sf ? "on" : "off"), () -> { P.put(this, "suff", !sf); select(4, true); });
         Ui.btnIn(this, c, "Rated capacity: " + (Double.isNaN(r.rated) ? "not set" : String.format(Locale.US, "%.0f mAh", r.rated)) + " · change", this::askRated);
-        final int[] bo = {-1, 20, 22, 23, 0}; final long bh = P.l(this, "budgetH", -1);
-        Ui.btnIn(this, c, "Battery budget: " + (bh < 0 ? "off" : String.format(Locale.US, "last until %02d:00", bh)) + " · change", () -> { int i = 0; for (int k = 0; k < bo.length; k++) if (bo[k] == bh) i = k; P.put(this, "budgetH", (long) bo[(i + 1) % bo.length]); select(4, true); });
+        final int[] bo = {-1, -2, 20, 22, 23, 0}; final long bh = P.l(this, "budgetH", -1), bhr = Insights.budgetHour(this, r);
+        Ui.btnIn(this, c, "Battery budget: " + (bh == -2 ? (bhr < 0 ? "auto (still learning your bedtime)" : String.format(Locale.US, "auto, last until %02d:00", bhr)) : bh < 0 ? "off" : String.format(Locale.US, "last until %02d:00", bh)) + " · change", () -> { int i = 0; for (int k = 0; k < bo.length; k++) if (bo[k] == bh) i = k; P.put(this, "budgetH", (long) bo[(i + 1) % bo.length]); select(4, true); });
         final long rl = P.l(this, "remLvl", 0);
         Ui.btnIn(this, c, "Charge limit alert: " + (rl <= 0 ? "off" : "at " + rl + "%") + " · change", this::askLimit);
         if (rl > 0) { final boolean ld = P.b(this, "chgLoud", false); Ui.btnIn(this, c, "Alert style: " + (ld ? "loud alarm" : "quiet notification"), () -> { P.put(this, "chgLoud", !ld); select(4, true); }); }
@@ -879,7 +879,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.52");
+        small(this.card(null), "Batter 2.53");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
