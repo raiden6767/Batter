@@ -293,7 +293,7 @@ public class MainActivity extends Activity {
         Insights.Audit a = r.audit; boolean ctr = a != null && !Double.isNaN(a.ctrNoise), cur = a != null && !Double.isNaN(a.curRatio); if (!ctr && !cur) return;
         LinearLayout c = card("Sensors");
         if (ctr) line(c, "Charge counter: " + (a.ctrNoise < 0.3 ? "very consistent" : a.ctrNoise < 1.5 ? "usable" : "noisy, mostly ignored"), Ui.TXT);
-        if (cur) line(c, Math.abs(a.curRatio - 1) < 0.2 ? "Current sensor agrees with the charge counter." : "Current sensor disagrees with the charge counter; power figures may be off on this phone.", Math.abs(a.curRatio - 1) < 0.2 ? Ui.TXT : Ui.WARN);
+        if (cur) line(c, Math.abs(a.curRatio - 1) < 0.2 ? "Current sensor agrees with the charge counter." : "Current sensor disagrees with the charge counter; Batter no longer uses it for live drain on this phone.", Math.abs(a.curRatio - 1) < 0.2 ? Ui.TXT : Ui.WARN);
     }
 
     void healthCard(Insights.Report r) {
@@ -879,7 +879,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.51");
+        small(this.card(null), "Batter 2.52");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */

@@ -586,6 +586,7 @@ final class Insights {
         if (r.anom != null && r.anom.flag && r.anom.run != null) r.leak = Extras.leakHints(ctx, r.anom.run);
         r.res = resistance(all, u); r.therm = thermal(all, u);
         if (r.audit == null) r.audit = new Audit(); currentCheck(all, u, r.audit);
+        P.put(ctx, "curBad", r.audit.curSessions >= 2 && Math.abs(r.audit.curRatio - 1) > 0.35); // current_now disagrees with the charge counter: stop using it for live drain
         double rO = r.res.n >= 5 ? r.res.mOhm / 1000 : 0.1; r.ocv = ocv(all, u, rO);
         double v1 = r.ocv.at(30), v2 = r.ocv.at(80); boolean learned = !Double.isNaN(v1) && !Double.isNaN(v2) && v2 - v1 >= 0.15; if (!learned) { v1 = 3.75; v2 = 4.05; }
         List<double[]> wc = windowCap(all, u, rO, v1, v2); r.health = new Health(); r.health.n = wc.size(); r.health.v1 = v1; r.health.v2 = v2;

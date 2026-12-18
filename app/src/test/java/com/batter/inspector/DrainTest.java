@@ -91,4 +91,8 @@ public class DrainTest {
         List<String> out = Extras.lines(live(), w, w.get(w.size() - 1), p -> p);
         if (!out.isEmpty() && !out.get(0).startsWith("Typically")) { double r = Double.parseDouble(out.get(0).split(" ")[0]); assertTrue(out.get(0), r > 3 && r < 13.1); }
     }
+    @Test public void distrustedCurrentIsNotUsed() {
+        Units bad = new Units(1000, 1, 1000); bad.curOk = false;
+        assertNull(Drain.current(run(90, 8, 9, 1, false, true), bad, CAP));
+    }
 }

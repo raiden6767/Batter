@@ -23,10 +23,11 @@ final class P {
  * Sign: Android says charging is positive, some OEMs invert it; learned from samples taken while status==CHARGING.
  */
 final class Units {
-    final double curDiv, sgn, chgDiv;
+    final double curDiv, sgn, chgDiv; boolean curOk = true;
     Units(double curDiv, double sgn, double chgDiv) { this.curDiv = curDiv; this.sgn = sgn; this.chgDiv = chgDiv; }
     Units(Context c) {
         this(P.l(c, "curMax", 0) >= 12000 ? 1000 : 1, P.l(c, "sgn", 0) < 0 ? -1 : 1, P.l(c, "chgMax", 0) >= 20000 ? 1000 : 1);
+        curOk = !P.b(c, "curBad", false);
     }
     /** mA, positive = charging. NaN when unavailable. */
     double mA(long raw) { return raw == Db.NA ? Double.NaN : raw * sgn / curDiv; }

@@ -48,7 +48,7 @@ final class Drain {
 
     /** Time-weighted average of current_now over settled samples; gaps over 15 min (Doze) are not counted. */
     static Est current(List<Db.S> w, Units u, double cap) {
-        if (u == null || !(cap > 0)) return null;
+        if (u == null || !u.curOk || !(cap > 0)) return null;
         double sum = 0, cov = 0; int n = 0;
         for (int i = settled(w); i + 1 < w.size(); i++) { Db.S s = w.get(i); double ma = u.mA(s.cur), dt = hours(s, w.get(i + 1)); if (Double.isNaN(ma) || dt <= 0 || dt > 0.25) continue; sum += -ma * dt; cov += dt; n++; }
         if (n < 3 || cov < 5 / 60.0) return null;
