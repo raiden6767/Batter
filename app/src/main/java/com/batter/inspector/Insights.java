@@ -53,7 +53,7 @@ final class Insights {
     static final class Plan { int hour; double hours, mid, lo, hi; }
     static final class Trend { double pctPer30d; int n; double cycles; }
     static final class Rec { String key, pkg, title, evidence, conf, risk; int action; }
-    static final class Eta { double h, lo, hi; String conf, basis; }
+    static final class Eta { double h, lo, hi; String conf, basis, note; }
     static final class Anom { Run run; double med, z, floor, sr; int n; boolean flag; String state; }
     static final double FA_RUNS = 40; // false-alarm budget: on average >= 40 tested standby runs (~8 weeks) between false alerts
     static final class Habits { int n; double startLvl, endLvl, toFull; int hour = -1, hourShare, overnight, hot, longFull, n14; }
@@ -65,7 +65,7 @@ final class Insights {
         Analytics.Cap cap = new Analytics.Cap(); double rated = Double.NaN;
         Anom anom; Habits habits = new Habits(); List<AppA> apps = new ArrayList<>(); List<Rec> recs = new ArrayList<>();
         List<String> outcomes = new ArrayList<>(); String postUpdate; boolean postUpdateWindow;
-        int gaps48; double gapHours48; double onToday = Double.NaN; Db.Sess sess;
+        int gaps48; double gapHours48; double cov = 1; double onToday = Double.NaN; Db.Sess sess;
         double sinceDrop = Double.NaN, sinceHours = Double.NaN;
         int learnHave, learnNeed = 6; int runsHave, runsNeed = 8;
         double[][] boot = new double[0][]; double[][] fw = new double[2][24]; Backtest back; Bright bright; Res res; Analytics.Thermal therm; double chargeW = Double.NaN;
@@ -90,6 +90,10 @@ final class Insights {
             e.lo = Math.min(e.lo, e.h); e.hi = Math.max(e.hi, e.h);
             double w = (e.hi - e.lo) / Math.max(e.h, 1e-9);
             e.conf = hours < 12 || (boot.length < 20 && !conf) ? "low" : w < 0.25 ? "high" : w < 0.5 ? "medium" : "low";
+            if (cov < 0.75) { // monitoring was paused for a good part of the last 3 days: say so and widen the band
+                boolean bad = cov < 0.5; e.lo *= bad ? 0.7 : 0.85; e.hi *= bad ? 1.4 : 1.2; e.conf = bad || !"high".equals(e.conf) ? "low" : "medium";
+                e.note = String.format(Locale.US, "rougher: Batter was paused for %.0f%% of the last 3 days", (1 - cov) * 100);
+            }
             return e;
         }
     }
@@ -102,6 +106,10 @@ final class Insights {
         if (!Double.isNaN(c) && !Double.isNaN(cap)) { double p = c / cap * 100; if (Math.abs(p - s.lvl) <= 2.5) return p; }
         return s.lvl;
     }
+
+    /** A gap between samples normally ends an interval after 100 min. When Android's usage events supplied the screen-on time across it, a gap up to 6 h (Doze, an OEM freezing Batter) still carries usable drain. */
+    static final long GAP_MIN = 100 * 60000L, GAP_LONG = 360 * 60000L;
+    static long maxGap(Db.S b) { return b.on != Db.NA ? GAP_LONG : GAP_MIN; }
 
     static List<Iv> intervals(List<Db.S> ss, double cap, Units u) { return intervals(ss, cap, u, null, 255); }
 
@@ -146,7 +154,7 @@ final class Insights {
         Db.S an = null, prev = null; int ai = 0; double accOn = 0, brSum = 0, mobSum = 0; int brN = 0, mobN = 0; boolean onOk = true, plug = false, ctx = true; HashMap<String, Long> top = new HashMap<>(), tot = new HashMap<>();
         for (int bi = 0; bi < ss.size(); bi++) {
             Db.S b = ss.get(bi);
-            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > 100 * 60000L) { an = b; ai = bi; prev = b; accOn = 0; brSum = 0; brN = 0; mobSum = 0; mobN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
+            if (prev == null || b.boot != prev.boot || b.el < prev.el || b.el - prev.el > maxGap(b)) { an = b; ai = bi; prev = b; accOn = 0; brSum = 0; brN = 0; mobSum = 0; mobN = 0; onOk = true; ctx = true; plug = b.plug != 0; top.clear(); tot.clear(); continue; }
             boolean adj = b.dt != Db.NA && b.dt == b.el - prev.el;
             if (!adj) ctx = false; // a (removed) diagnostic row sat in between: its screen context is unknown, so don't guess it
             if (b.on != Db.NA && adj) accOn += b.on; else onOk = false;
@@ -157,16 +165,19 @@ final class Insights {
             plug |= b.plug != 0; prev = b;
             long span = b.el - an.el;
             if (span < 10 * 60000L) continue; // long enough to carry attribution evidence (8 min) even at Reliable-mode cadence
-            if (!plug && ctx && span <= 110 * 60000L) {
+            boolean longIv = span > 110 * 60000L; // only with screen-on time known for every part of it
+            if (!plug && ctx && span <= (onOk ? GAP_LONG : 110 * 60000L) + 10 * 60000L) {
                 double dtH = span / 3.6e6, raw = an.lvl - b.lvl; boolean sOk = !Double.isNaN(sm[0][ai]) && !Double.isNaN(sm[0][bi]);
                 double drop = sOk ? sm[0][ai] - sm[0][bi] : fine(an, cap, u) - fine(b, cap, u), var = sOk ? sm[1][ai] + sm[1][bi] : 2.0 / 12;
-                if (raw >= 0 && drop > -0.5 && drop / dtH <= 80) {
+                double expd0 = prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off) ? 0 : dtH * ((onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0) * prior.on + (1 - (onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0)) * prior.off);
+                boolean plausible = !longIv || (onOk && drop / dtH <= 40 && (expd0 == 0 || (drop >= 0.4 * expd0 && drop <= 2.5 * expd0 + 2))); // a long gap may hide a charge: keep it only if the drop looks like ordinary use
+                if (raw >= 0 && drop > -0.5 && drop / dtH <= 80 && plausible) {
                     drop = Math.max(0, drop);
                     Iv v = new Iv(); v.s0 = an.wall; v.end = b.wall; v.lvl = an.lvl; if (an.temp != Db.NA && b.temp != Db.NA) v.tmp = (an.temp + b.temp) / 20.0; v.dtH = dtH; v.drop = drop; v.rawDrop = raw; v.var = var;
                     v.on = onOk ? Math.max(0, Math.min(1, accOn / span)) : (an.scr + b.scr) / 2.0;
                     // weight = 1/Var(drop): quantisation variance + model-misfit variance from the *expected* drop. (Using the observed drop would bias rates downward.)
                     double expd = prior == null || Double.isNaN(prior.on) || Double.isNaN(prior.off) ? 0 : dtH * (v.on * prior.on + (1 - v.on) * prior.off);
-                    v.w = 1 / (var + Math.pow(0.25 * expd, 2) + 0.02);
+                    v.w = 1 / (var + Math.pow((longIv ? 0.5 : 0.25) * expd, 2) + 0.02);
                     if (brN > 0) v.br = Math.min(1, brSum / brN / brMax);
                     if (mobN > 0) v.mob = mobSum / mobN;
                     Calendar c = Calendar.getInstance(); c.setTimeInMillis(b.wall); v.hour = c.get(Calendar.HOUR_OF_DAY); int dw = c.get(Calendar.DAY_OF_WEEK); v.wk = dw == Calendar.SATURDAY || dw == Calendar.SUNDAY ? 1 : 0;
@@ -306,7 +317,18 @@ final class Insights {
     static double[][] profiles(List<Iv> ivs, double fallback) { return profiles(ivs, fallback, 0); }
     static double[][] profiles(List<Iv> ivs, double fallback, long t0) {
         double[][] on = new double[3][24], t = new double[3][24];
-        for (Iv v : ivs) { double dc = t0 == 0 ? 1 : Math.pow(0.5, Math.max(0, t0 - v.end) / (HL * DAY)); for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH * dc; t[k][v.hour] += v.dtH * dc; } }
+        for (Iv v : ivs) {
+            double dc = t0 == 0 ? 1 : Math.pow(0.5, Math.max(0, t0 - v.end) / (HL * DAY));
+            if (v.dtH <= 1.0 || v.end <= v.s0) { for (int k : new int[]{v.wk, 2}) { on[k][v.hour] += v.on * v.dtH * dc; t[k][v.hour] += v.dtH * dc; } continue; }
+            Calendar cal = Calendar.getInstance(); // long (gap-spanning) interval: share its hours across the clock hours it covers, assuming the same on-fraction throughout
+            for (long a = v.s0; a < v.end; ) {
+                cal.setTimeInMillis(a); int h = cal.get(Calendar.HOUR_OF_DAY), dw = cal.get(Calendar.DAY_OF_WEEK), wkk = dw == Calendar.SATURDAY || dw == Calendar.SUNDAY ? 1 : 0;
+                cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0); cal.add(Calendar.HOUR_OF_DAY, 1);
+                long b = Math.min(v.end, cal.getTimeInMillis()); double part = v.dtH * (b - a) / (double) (v.end - v.s0);
+                for (int k : new int[]{wkk, 2}) { on[k][h] += v.on * part * dc; t[k][h] += part * dc; }
+                a = b;
+            }
+        }
         double[][] f = new double[3][24];
         for (int h = 0; h < 24; h++) {
             f[2][h] = t[2][h] >= 1 ? on[2][h] / t[2][h] : Double.NaN;
@@ -616,6 +638,7 @@ final class Insights {
         }
         if (any) r.onToday = onMs / 3.6e6;
         for (Db.Ev e : db.events(now - 2 * DAY, "gap", 200)) { r.gaps48++; r.gapHours48 += e.dur / 3.6e6; }
+        r.cov = db.coverage(now, 3, null);
 
         recommend(ctx, r, db);
         outcomes(r, db, now);

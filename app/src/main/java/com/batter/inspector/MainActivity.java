@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
                 tRun.setText("≈ " + Ui.dur(e.h) + " left");
                 if ("typical".equals(e.basis)) tRunSub.setText("Typical for your battery size. Becomes personal as Batter learns you.");
                 else
-                tRunSub.setText(String.format(Locale.US, "Likely %s to %s", Ui.dur(e.lo), Ui.dur(e.hi)));
+                tRunSub.setText(String.format(Locale.US, "Likely %s to %s", Ui.dur(e.lo), Ui.dur(e.hi)) + (e.note == null ? "" : " · " + e.note));
             } else if (!Double.isNaN(mA) && mA < -5 && !Double.isNaN(mAh)) {
                 tRun.setText("≈ " + Ui.dur(mAh / -mA) + " at this draw");
                 tRunSub.setText("Based on what the phone is drawing right now");
@@ -879,7 +879,7 @@ public class MainActivity extends Activity {
                     getSystemService(android.app.job.JobScheduler.class).cancelAll(); getSystemService(android.app.NotificationManager.class).cancelAll();
                     Collector.sample(this, Collector.EVENT); SampleJob.schedule(this, 30, true); runOnUiThread(() -> select(4, false));
                 })).setNegativeButton("Cancel", null).show());
-        small(this.card(null), "Batter 2.50");
+        small(this.card(null), "Batter 2.51");
     }
 
     /** Plain-text summary for a warranty claim, a sale, or a bug report. Only what Batter measured; no identifiers. */
