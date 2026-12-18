@@ -111,7 +111,7 @@ final class Collector {
         x.t1 = s.wall; x.e1 = s.el; x.l1 = s.lvl; x.c1 = s.chg; x.n++;
         if (s.temp != Db.NA) { x.tmax = x.tmax == Db.NA ? s.temp : Math.max(x.tmax, s.temp); x.tmin = x.tmin == Db.NA ? s.temp : Math.min(x.tmin, s.temp); }
         if (s.cur != Db.NA) x.peak = x.peak == Db.NA ? Math.abs(s.cur) : Math.max(x.peak, Math.abs(s.cur));
-        if (type == 1 && prev != null && s.dt != Db.NA && s.lvl >= 98 && prev.lvl >= 98) x.hi += Math.min(s.dt, 3 * 3600000L);
+        if (type == 1 && prev != null && s.dt != Db.NA && prev.lvl >= 98 && s.lvl >= 95) x.hi += Math.min(s.dt, 6 * 3600000L); // sparse sampling: credit the gap after a full-level sample
         db.saveSess(x);
     }
 
