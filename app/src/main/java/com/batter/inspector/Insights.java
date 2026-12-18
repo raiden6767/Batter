@@ -213,6 +213,7 @@ final class Insights {
         List<Double> cg = new ArrayList<>();
         for (Db.S s : ss) { double c = u.mAh(s.chg); if (!Double.isNaN(c) && s.lvl >= 20) cg.add(c * 100 / s.lvl); }
         double capGuess = cg.size() >= 5 ? Analytics.median(arr(cg)) : Double.NaN;
+        if (capGuess < 1500 || capGuess > 12000) capGuess = Double.NaN; // a phone battery is never outside this: the counter is in the wrong unit or scale, so do not trust it
         r.ivs = intervals(ss, capGuess, u, null, brMax);
         Analytics.Fit f0 = fitOf(r.ivs, now, false);
         double[] au = new double[2];
